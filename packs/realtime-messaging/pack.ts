@@ -324,7 +324,7 @@ export default definePack({
       id: "one-chat-in-order",
       title: "Keep each chat in order",
       brief:
-        "Two chats are busy now, too busy for one delivery worker, and the gateway cannot hold a message for long. Run two workers in parallel. Photos take longer than texts, so watch the order: within a chat, messages must show in the order they were sent. Messages from different chats may interleave.",
+        "Two chats are busy now, too busy for one delivery worker, and the gateway cannot hold a message for long. Run two workers in parallel, and get every message to the phone within 50 ticks of being sent. Photos take longer than texts, so watch the order: within a chat, messages must show in the order they were sent. Messages from different chats may interleave.",
       debrief:
         "The log sends every message of one chat to the same worker, in order, so a slow photo holds back only the messages behind it in its own chat. A queue hands the next message to whichever worker is free, so a quick text can overtake a slow photo.",
       seed: 2,
@@ -340,7 +340,7 @@ export default definePack({
       unlocked: ["belt", "DeliveryWorker", "WorkQueue", "MessageLog2"],
       budget: { DeliveryWorker: 2 },
       goals: [{ deliver: 24, type: "MessageReady", at: "RecipientPhone" }],
-      constraints: [{ kind: "noLoss" }, { kind: "inOrder", at: "RecipientPhone", per: "partitionKey" }],
+      constraints: [{ kind: "noLoss" }, { kind: "inOrder", at: "RecipientPhone", per: "partitionKey" }, { kind: "maxLatency", ticks: 50, type: "MessageReady" }],
       hints: [
         { when: { on: "keyOutOfOrder" }, text: "A text overtook a photo in the same chat. Which worker had each one?" },
         { when: { on: "dropped" }, text: "The gateway had nowhere to put a message, so the send failed. Is one worker keeping up?" },
@@ -383,6 +383,20 @@ export default definePack({
             ".............",
           ],
           legend: { W: { kind: "DeliveryWorker", facing: "east" } },
+        },
+        {
+          why: "A queue in front of one worker soaks up the backlog, so no send fails, but the one worker cannot keep up and messages wait too long.",
+          map: [
+            ".............",
+            ".............",
+            "..>Q>>W>>>>..",
+            ".............",
+            ".............",
+          ],
+          legend: {
+            Q: { kind: "WorkQueue", facing: "east" },
+            W: { kind: "DeliveryWorker", facing: "east" },
+          },
         },
       ],
     },
