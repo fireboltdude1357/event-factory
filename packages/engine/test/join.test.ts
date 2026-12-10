@@ -615,6 +615,9 @@ describe("a join that produces its partner's type", () => {
     expect(reconciled(sim).map((e) => e.payload)).toEqual([{ paymentId: "a-1", constructor: "bank" }]);
   });
 
+  it("is not a redelivery of the partner whose key it repeats", () => {
+    expect(sim.duplicates.size).toBe(0);
+  });
 });
 
 // Both halves name paymentId as their partition key, so a partitioned broker sends a capture and its settlement line to the same matcher.

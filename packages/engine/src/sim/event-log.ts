@@ -139,10 +139,13 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
 export function redoesEarlierEvent(log: Pick<EventLog, "get" | "withKey">, record: EventRecord): boolean {
   const same = log.withKey(record.idempotencyKey);
   if (same.length < 2) return false;
+  // A join product has two parents, and either may carry its key.
   const ancestors = new Set<EventId>();
-  for (let at = record; at.origin.kind === "caused"; ) {
-    at = log.get(at.origin.by);
-    ancestors.add(at.id);
+  const parents = (r: EventRecord): EventId[] => (r.origin.kind === "caused" ? [r.origin.by, ...(r.origin.joined === undefined ? [] : [r.origin.joined])] : []);
+  for (let up = parents(record), id = up.pop(); id !== undefined; id = up.pop()) {
+    if (ancestors.has(id)) continue;
+    ancestors.add(id);
+    up.push(...parents(log.get(id)));
   }
   return same.some((id) => id !== record.id && !ancestors.has(id));
 }
