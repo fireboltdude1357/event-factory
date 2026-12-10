@@ -127,7 +127,7 @@ defineCatalog({
   belt: base.belt,
   events: {
     Capture: { doc: "", fields: { id: "string", amount: "number" } },
-    Settlement: { doc: "", version: 2, fields: { id: "string" }, versions: { 1: { id: "string", fee: "number" } } },
+    Settlement: { doc: "", version: 2, fields: { id: "string" }, key: ["id"], versions: { 1: { id: "string", fee: "number" } } },
     Reconciled: { doc: "", fields: { id: "string", amount: "number", fee: "number" } },
   },
   kinds: {
@@ -150,7 +150,7 @@ defineCatalog({
   belt: base.belt,
   events: {
     Capture: { doc: "", fields: { id: "string", amount: "number" } },
-    Settlement: { doc: "", version: 2, fields: { id: "string" }, versions: { 1: { id: "string" } } },
+    Settlement: { doc: "", version: 2, fields: { id: "string" }, key: ["id"], versions: { 1: { id: "string" } } },
     Reconciled: { doc: "", fields: { id: "string", amount: "number", fee: "number" } },
   },
   kinds: {

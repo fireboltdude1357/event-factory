@@ -7,7 +7,7 @@ import { Result } from "effect";
 import { KindId, ParcelId, Tick, type EntityId, type EventId, type ScenarioId } from "../ids.js";
 import type { Kind, OutSide, Pack, Placement, Scenario, Side } from "../pack/model.js";
 import { behaviours, type Behaviour, type EntityState, type Intent, type TickContext } from "./archetypes/index.js";
-import { createEventLog, redoesEarlierEvent, type EventLog, type EventRecord, type Parcel } from "./event-log.js";
+import { createEventLog, type EventLog, type EventRecord, type Parcel } from "./event-log.js";
 import { emptyBelt, moveParcels, type BeltSlot, type OutBuffers } from "./movement.js";
 import { emptyMetrics, evaluate, observe, type Metrics, type Status } from "./objectives.js";
 import { roll } from "./rng.js";
@@ -156,7 +156,7 @@ export function createSim(pack: Pack, scenarioRef: ScenarioId | Scenario): Sim {
     roll: (...parts) => roll(scenario.seed, ...parts),
     mint: (draft) => {
       const record = log.append(draft, entity, tick);
-      const parcel = newParcel(record.id, redoesEarlierEvent(log, record));
+      const parcel = newParcel(record.id, log.redoes(record.id));
       const base = { tick, entity, parcel: parcel.id, event: record.id };
       pending.push(draft.origin.kind === "root" ? { ...base, tag: "emitted" } : { ...base, tag: "produced", cause: draft.origin.by });
       return parcel;

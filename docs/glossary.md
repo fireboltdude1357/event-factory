@@ -3,7 +3,7 @@
 - **Event.** A fact, recorded once in the run's event log with a type, version, payload, origin, correlation and idempotency key.
 - **Schema version.** One field set of an event type. `fields` is the current version, which producers stamp. `versions` lists the full field set of each older one. A field keeps one type in every version.
 - **Upcaster.** A machine recipe that consumes an old version of an event type and produces the same type at the current version. Its output keeps the input's idempotency key and is not a duplicate.
-- **Parcel. One delivery of an event: the thing on a belt. Fanout copies and publisher duplicates are extra parcels of the same event.
+- **Parcel.** One delivery of an event: the thing on a belt. Fanout copies and publisher duplicates are extra parcels of the same event.
 - **Idempotency key.** The identity of the business operation behind an event. Built from the event type's `key` fields when declared, otherwise derived from causation: the root's source kind, stream and count, then the machine kind, recipe and emit of each step. A retry after an `afterEffect` fault creates a new event with the same key.
 - **Correlation.** The id of the root event that started a chain. Every event a chain produces carries it.
 - **Archetype.** One of the four engine behaviours: source, broker, machine, sink. Packs never add one.

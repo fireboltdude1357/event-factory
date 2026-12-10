@@ -86,7 +86,7 @@ CustomerUpdated: {
 ```
 
 - Every key in `versions` is a whole number below `version`. A version with no entry is only a tag and carries the current fields.
-- A field keeps one type in every version, and every `key` and `partitionKey` field is in every version. The loader rejects anything else.
+- A field keeps one type in every version, and every `key` and `partitionKey` field is in every version. A type with `versions` declares `key`. The loader rejects anything else.
 - A source payload with `version: 1` supplies exactly v1's fields. The editor types it against that version too.
 - `copy` and `where` may name a field from any version, so an old consumer that copies `phone` loads. The produced event must still get every field of its current version.
 - At run time a machine checks the consumed event's own version before any fault roll. If a field the recipe copies is missing, the attempt fails with reason `schema` and the field name. That failure can never succeed, so the machine skips retries and sends the event straight to `failures.exhausted`. It produces nothing.

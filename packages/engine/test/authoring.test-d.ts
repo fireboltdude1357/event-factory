@@ -304,3 +304,48 @@ defineCatalog({
   ...base,
   kinds: { S: { ...contacts, emits: [{ type: "B", every: 1, payloads: [{ version: 3, values: { id: "x" } }] }] } },
 });
+
+defineCatalog({
+  belt: base.belt,
+  events: {
+    // @ts-expect-error a versioned event needs a key, or its upcast gets a new idempotency key
+    Contact: { doc: "", version: 2, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } } },
+  },
+  kinds: {},
+});
+
+// A version `versions` leaves out is only a tag and carries the current fields. A quoted `versions` key still means a number.
+defineCatalog({
+  belt: base.belt,
+  events: {
+    Contact: { doc: "", version: 3, fields: { id: "string", email: "string" }, versions: { "1": { id: "string", phone: "string" } }, key: ["id"] },
+  },
+  kinds: {
+    Crm: {
+      ...contacts,
+      emits: [{ type: "Contact", every: 1, payloads: [{ version: 2, values: { id: "b", email: "b@x" } }, { version: 1, values: { id: "c", phone: "555" } }] }],
+    },
+  },
+});
+
+defineCatalog({
+  belt: base.belt,
+  events: {
+    Contact: { doc: "", version: 3, fields: { id: "string", email: "string" }, versions: { "1": { id: "string", phone: "string" } }, key: ["id"] },
+  },
+  kinds: {
+    // @ts-expect-error a quoted key declares version 1, and its payloads have v1's fields
+    Crm: { ...contacts, emits: [{ type: "Contact", every: 1, payloads: [{ version: 1, values: { id: "c", email: "c@x" } }] }] },
+  },
+});
+
+defineCatalog({
+  belt: base.belt,
+  events: {
+    Contact: { doc: "", version: 3, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } }, key: ["id"] },
+  },
+  kinds: {
+    // @ts-expect-error a payload stamps a version from 1 to the current one
+    Crm: { ...contacts, emits: [{ type: "Contact", every: 1, payloads: [{ version: 4, values: { id: "c", email: "c@x" } }] }] },
+  },
+});

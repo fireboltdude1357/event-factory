@@ -392,20 +392,20 @@ describe("loading a join", () => {
 
   it("checks a join's copy against every version of both types", () => {
     const fee = {
-      Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, versions: { 1: { paymentId: "string", settled: "number", fee: "number" } } },
+      Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, key: ["paymentId"], versions: { 1: { paymentId: "string", settled: "number", fee: "number" } } },
       Reconciled: { doc: "", fields: { paymentId: "string", settled: "number", fee: "number" } },
     };
     expect(issues({ emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "settled", "fee"] }] }, fee)).toEqual([]);
   });
 
   it("rejects a version of either type without the join field", () => {
-    const old = { Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, versions: { 1: { settled: "number" } } } };
+    const old = { Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, key: ["settled"], versions: { 1: { settled: "number" } } } };
     expect(issues({}, old)).toEqual([`${at}.join.on: Settlement v1 has no field "paymentId"; every version of a joined type needs the join field`]);
   });
 
   it("checks the joined type's copy when some version of the consumed type lacks the field", () => {
     const fee = {
-      Capture: { doc: "", version: 2, fields: { paymentId: "string", amount: "number" }, versions: { 1: { paymentId: "string", amount: "number", fee: "number" } } },
+      Capture: { doc: "", version: 2, fields: { paymentId: "string", amount: "number" }, key: ["paymentId"], versions: { 1: { paymentId: "string", amount: "number", fee: "number" } } },
       Settlement: { doc: "", fields: { paymentId: "string", settled: "number", fee: "string" } },
       Reconciled: { doc: "", fields: { paymentId: "string", settled: "number", fee: "number" } },
     };
@@ -451,8 +451,8 @@ describe("loading a join", () => {
 const versionedCatalog = defineCatalog({
   belt,
   events: {
-    Capture: { doc: "", version: 2, fields: { paymentId: "string", amount: "number" }, versions: { 1: { paymentId: "string", amount: "number", fee: "number" } } },
-    Settlement: { doc: "", version: 2, fields: { paymentId: "string", fee: "number" }, versions: { 1: { paymentId: "string" } } },
+    Capture: { doc: "", version: 2, fields: { paymentId: "string", amount: "number" }, key: ["paymentId"], versions: { 1: { paymentId: "string", amount: "number", fee: "number" } } },
+    Settlement: { doc: "", version: 2, fields: { paymentId: "string", fee: "number" }, key: ["paymentId"], versions: { 1: { paymentId: "string" } } },
     Reconciled: { doc: "", fields: { paymentId: "string", amount: "number", fee: "number" }, key: ["paymentId"] },
   },
   kinds: {
