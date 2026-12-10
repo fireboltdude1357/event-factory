@@ -76,11 +76,12 @@ export interface EventLog {
   /** Every event with this key, in creation order. */
   withKey(key: IdempotencyKey): readonly EventId[];
   /**
-   * True when an earlier event has this event's key and as many ancestors
-   * with that key: a retry, a second run of the same operation, or a root
-   * emitted twice. An upcaster's output keeps its input's key one ancestor
-   * deeper, so an upcast is not a duplicate, even when its input's key was
-   * emitted twice.
+   * True when this event repeats work an earlier event with its key already
+   * did: a retry, a second run of the same operation, or a root emitted
+   * twice. An event whose parent has its key continues that parent's
+   * operation, as an upcast does. It is a redo only when its parent was one,
+   * or when the parent was already continued once, as when a redelivered
+   * event is upcast a second time.
    */
   redoes(id: EventId): boolean;
 }
@@ -89,9 +90,9 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
   const records: EventRecord[] = [];
   const children = new Map<EventId, EventId[]>();
   const byKey = new Map<IdempotencyKey, EventId[]>();
-  // Per event, how many of its ancestors share its key. Per key, the first event at each such depth.
-  const sameKeyDepth: number[] = [];
-  const firstAtDepth = new Map<IdempotencyKey, EventId[]>();
+  // Per event, whether it repeats earlier work. Events that already have a child with their own key.
+  const redo: boolean[] = [];
+  const continued = new Set<EventId>();
 
   const get = (id: EventId): EventRecord => {
     const record = records[id];
@@ -109,25 +110,6 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
     return origin.kind === "root"
       ? IdempotencyKey(`${origin.sourceKind}#${origin.stream}.${origin.n}`)
       : IdempotencyKey(`${get(origin.by).idempotencyKey}/${origin.machineKind}.${origin.recipe}.${origin.emit}`);
-  };
-
-  // The nearest same-key ancestor on each path already knows its own depth, so a chain of one key costs one step per event.
-  // A join product has two parents, and either may carry its key, so the walk follows both and keeps the deepest.
-  const parentsOf = (r: EventRecord): readonly EventId[] =>
-    r.origin.kind === "caused" ? (r.origin.joined === undefined ? [r.origin.by] : [r.origin.by, r.origin.joined]) : [];
-  const depthOf = (record: EventRecord): number => {
-    // No event older than the first one with this key can have it.
-    const oldest = byKey.get(record.idempotencyKey)?.[0] ?? record.id;
-    let depth = 0;
-    const seen = new Set<EventId>();
-    for (let up = [...parentsOf(record)], id = up.pop(); id !== undefined; id = up.pop()) {
-      if (id < oldest || seen.has(id)) continue;
-      seen.add(id);
-      const at = get(id);
-      if (at.idempotencyKey === record.idempotencyKey) depth = Math.max(depth, (sameKeyDepth[id] ?? 0) + 1);
-      else up.push(...parentsOf(at));
-    }
-    return depth;
   };
 
   return {
@@ -152,20 +134,19 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
       if (origin.kind === "caused") push(children, origin.by, id);
       if (origin.kind === "caused" && origin.joined !== undefined) push(children, origin.joined, id);
       push(byKey, record.idempotencyKey, id);
-      const depth = depthOf(record);
-      sameKeyDepth[id] = depth;
-      const firsts = firstAtDepth.get(record.idempotencyKey) ?? [];
-      firsts[depth] ??= id;
-      firstAtDepth.set(record.idempotencyKey, firsts);
+      // A join product has two parents, and either may carry its key.
+      const parent =
+        origin.kind === "caused" ? ([origin.by, ...(origin.joined === undefined ? [] : [origin.joined])].map(get).find((p) => p.idempotencyKey === record.idempotencyKey) ?? null) : null;
+      if (parent !== null) {
+        redo[id] = (redo[parent.id] ?? false) || continued.has(parent.id);
+        continued.add(parent.id);
+      } else redo[id] = byKey.get(record.idempotencyKey)?.[0] !== id;
       return record;
     },
     get,
     children: (id) => children.get(id) ?? [],
     withKey: (key) => byKey.get(key) ?? [],
-    redoes: (id) => {
-      const record = get(id);
-      return firstAtDepth.get(record.idempotencyKey)?.[sameKeyDepth[id] ?? 0] !== id;
-    },
+    redoes: (id) => redo[id] ?? false,
   };
 }
 
