@@ -102,12 +102,23 @@ Each recipe gives the mechanic, the rule that bites, the counterexamples to writ
 - Counterexamples: the smaller log (a worker sits idle), the queue (reorders).
 - See: `realtime-messaging` `idle-worker`.
 
-### Schema evolution
+### Schema evolution with an upcaster
 
-- Mechanic: `versions` on the event type, a source mixing `version: 1` payloads with current ones, an old consumer that copies a dropped field, a new one that copies an added field, then an upcaster or a version router.
+Use this when old events can be converted to the current shape.
+
+- Mechanic: `versions` on the event type, a source mixing `version: 1` payloads with current ones, an old consumer that copies a dropped field, a new one that copies an added field, and an upcaster.
 - Bites: `maxDeadLettered: 0`, and goals on the current output type only, so the old consumer's output does not count.
 - Counterexamples: old consumer alone, new consumer alone, old consumer kept for old events, old events routed from the DLQ port to the old consumer.
-- See: `cdc-ledger` `new-column-old-rows`, `payment-webhooks` `api-upgrade`.
+- See: `cdc-ledger` `new-column-old-rows`.
+
+### Schema evolution with a version router
+
+Use this when old events still need behavior of their own.
+
+- Mechanic: `versions` on the event type, a router with `where: { version: 1 }`, a v1 handler with an output only v1 events need, and a v2 handler.
+- Bites: `maxDeadLettered: 0`, a goal on the v1-only output and one on the shared output.
+- Counterexamples: v1 handler alone, v2 handler alone.
+- See: `payment-webhooks` `api-upgrade`.
 
 ### Events out of order, joins
 

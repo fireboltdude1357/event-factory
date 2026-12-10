@@ -40,7 +40,15 @@ if (dir === undefined) {
 
 // The CLI behind `pnpm pack:check`, run without pnpm, which prints a banner to stdout when it exits nonzero.
 const run = spawnSync("node_modules/.bin/tsx", ["packages/cli/src/main.ts", dir, ...flags, "--json"], { encoding: "utf8", maxBuffer: 1 << 30 });
-const result: CheckJson = JSON.parse(run.stdout);
+let result: CheckJson;
+try {
+  result = JSON.parse(run.stdout);
+} catch {
+  // The CLI crashed or printed something else, such as a pack.ts that throws on import.
+  process.stdout.write(run.stdout);
+  process.stderr.write(run.stderr);
+  process.exit(run.status ?? 2);
+}
 if (result.kind === "invalid") {
   for (const issue of result.issues) console.log(`${issue.path}: ${issue.message}`);
   process.exit(run.status ?? 2);
