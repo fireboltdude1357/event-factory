@@ -6,8 +6,8 @@
 import { defineCatalog, definePack } from "@event-factory/engine/author";
 
 /** A v1 payment, the shape every level sends until the provider's v2 upgrade. */
-const paymentV1 = (prefix: string) =>
-  ({ version: 1, values: { eventId: { seq: `${prefix}evt-` }, orderId: { seq: "ord-" }, amount: 4200, receiptEmail: "buyer@example.com" } }) as const;
+const paymentV1 = (eventPrefix: string, orderPrefix = "ord-") =>
+  ({ version: 1, values: { eventId: { seq: `${eventPrefix}evt-` }, orderId: { seq: orderPrefix }, amount: 4200, receiptEmail: "buyer@example.com" } }) as const;
 
 const catalog = defineCatalog({
   belt: {
@@ -95,7 +95,7 @@ const catalog = defineCatalog({
       glyph: "P",
       emits: [
         { type: "PaymentSucceeded", every: 4, count: 12, payloads: [{ values: { eventId: { seq: "evt-" }, orderId: { seq: "ord-" }, amount: 4200 } }] },
-        { type: "PaymentSucceeded", every: 11, count: 4, payloads: [paymentV1("old-")] },
+        { type: "PaymentSucceeded", every: 11, count: 4, payloads: [paymentV1("old-", "old-ord-")] },
       ],
       whenBlocked: "wait",
     },
@@ -202,25 +202,25 @@ const catalog = defineCatalog({
     RetryingClient: {
       archetype: "machine",
       title: "API client",
-      doc: "Calls the fulfillment API for each paid order, 2 calls at a time. A failed call is tried again after 3 ticks, 4 tries in all, then the order goes to the DLQ on its left side.",
+      doc: "Calls the fulfillment API for each paid order, 4 calls at a time. A failed call is tried again after 1 tick, 4 tries in all, then the order goes to the DLQ on its left side.",
       glyph: "C",
       outputs: { out: "front", dlq: "left" },
-      workers: 2,
+      workers: 4,
       recipes: [{ consume: "PaymentSucceeded", ticks: 2, emit: [{ port: "out", produce: "OrderFulfilled", copy: ["eventId", "orderId"] }] }],
       unmatched: "refuse",
-      failures: { maxAttempts: 4, backoff: { fixed: 3 }, exhausted: { route: "dlq" } },
+      failures: { maxAttempts: 4, backoff: { fixed: 1 }, exhausted: { route: "dlq" } },
     },
 
     BreakerClient: {
       archetype: "machine",
       title: "API client + breaker",
-      doc: "The same client with a circuit breaker. After 2 failed calls in a row it stops calling for 12 ticks and leaves new orders waiting in the queue. Then it tries one call. If that works, it carries on; if not, it waits again.",
+      doc: "The same client with a circuit breaker. After 2 failed calls in a row it stops calling for 10 ticks and leaves new orders waiting in the queue. Then it tries one call. If that works, it carries on; if not, it waits again.",
       glyph: "C",
       outputs: { out: "front", dlq: "left" },
-      workers: 2,
+      workers: 4,
       recipes: [{ consume: "PaymentSucceeded", ticks: 2, emit: [{ port: "out", produce: "OrderFulfilled", copy: ["eventId", "orderId"] }] }],
       unmatched: "refuse",
-      failures: { maxAttempts: 4, backoff: { fixed: 3 }, exhausted: { route: "dlq" }, breaker: { opensAfter: 2, cooldown: 12 } },
+      failures: { maxAttempts: 4, backoff: { fixed: 1 }, exhausted: { route: "dlq" }, breaker: { opensAfter: 2, cooldown: 10 } },
     },
 
     VersionRouter: {
@@ -398,28 +398,29 @@ export default definePack({
       id: "reply-first",
       title: "Reply first, work later",
       brief:
-        "The provider waits for your `200 OK` and gives up on a delivery whose reply takes more than 12 ticks. Fulfillment takes 8 ticks per order. Reply to every webhook in time and still fulfill every order.",
+        "It is a busy day: the provider sends a webhook every 4 ticks, waits for your `200 OK`, and gives up on a delivery whose reply takes more than 10 ticks. The fulfillment worker takes 8 ticks per order. Reply to every webhook in time and still fulfill every order.",
       debrief:
         "The endpoint answered in one tick and put the slow work on a queue. The provider never waited, and the worker caught up at its own pace. Replying only after the work makes every webhook wait for the ones in front of it.",
       seed: 2,
       maxTicks: 600,
       map: [
         "...R.........",
-        ".P..........O",
+        ".P.....F>>>>O",
         ".............",
       ],
       legend: {
-        P: { kind: "Provider", facing: "east" },
+        P: { kind: "BusyProvider", facing: "east" },
         R: { kind: "Replies", facing: "north" },
+        F: { kind: "Fulfiller", facing: "east" },
         O: { kind: "Orders", facing: "east" },
       },
-      unlocked: ["belt", "SlowEndpoint", "FastEndpoint", "JobQueue", "Fulfiller"],
-      budget: { SlowEndpoint: 1, FastEndpoint: 1, Fulfiller: 1 },
+      unlocked: ["belt", "SlowEndpoint", "FastEndpoint", "JobQueue"],
+      budget: { SlowEndpoint: 1, FastEndpoint: 1 },
       goals: [
-        { deliver: 12, type: "WebhookAcknowledged", at: "Replies" },
-        { deliver: 12, type: "OrderFulfilled", at: "Orders" },
+        { deliver: 20, type: "WebhookAcknowledged", at: "Replies" },
+        { deliver: 20, type: "OrderFulfilled", at: "Orders" },
       ],
-      constraints: [{ kind: "noLoss" }, { kind: "maxLatency", ticks: 12, type: "WebhookAcknowledged" }],
+      constraints: [{ kind: "noLoss" }, { kind: "maxLatency", ticks: 10, type: "WebhookAcknowledged" }],
       hints: [
         { when: { tick: 30 }, text: "An endpoint replies out its left side. The provider waits for the reply in the box above the line." },
         { when: { on: "stalled", kind: "FastEndpoint" }, text: "The endpoint cannot hand off its event, so it cannot take the next webhook. Something between it and the worker could hold the backlog." },
@@ -427,22 +428,21 @@ export default definePack({
       solution: {
         map: [
           ".............",
-          "..>E>Q>F>>>>.",
+          "..>E>Q>......",
           ".............",
         ],
         legend: {
           E: { kind: "FastEndpoint", facing: "east" },
           Q: { kind: "JobQueue", facing: "east" },
-          F: { kind: "Fulfiller", facing: "east" },
         },
       },
       counterexamples: [
         {
-          why: "Fulfilling before replying makes every webhook wait for the work ahead of it, so the replies come too late.",
+          why: "Fulfilling before replying holds each reply for the 8 ticks of work, plus the work ahead of it, so the replies come too late.",
           map: [
             ".............",
-            "..>E>>>>>>>>.",
-            ".............",
+            "..>Ev........",
+            "....>>>>>>>^.",
           ],
           legend: { E: { kind: "SlowEndpoint", facing: "east" } },
         },
@@ -450,10 +450,28 @@ export default definePack({
           why: "Replying first is not enough with no queue: the worker blocks the endpoint, and the next webhook waits for its reply.",
           map: [
             ".............",
-            "..>E>>F>>>>>.",
+            "..>E>>>......",
             ".............",
           ],
-          legend: { E: { kind: "FastEndpoint", facing: "east" }, F: { kind: "Fulfiller", facing: "east" } },
+          legend: { E: { kind: "FastEndpoint", facing: "east" } },
+        },
+        {
+          why: "A longer belt holds a few more events, but not a busy day's backlog. The endpoint still blocks, and the replies come late.",
+          map: [
+            "....>v.......",
+            "..v^^v>......",
+            "..>E^>^......",
+          ],
+          legend: { E: { kind: "FastEndpoint", facing: "east" } },
+        },
+        {
+          why: "A queue in front of an endpoint that replies last only moves the wait. The provider's clock started when it sent the webhook.",
+          map: [
+            ".............",
+            "..QEv........",
+            "....>>>>>>>^.",
+          ],
+          legend: { Q: { kind: "JobQueue", facing: "east" }, E: { kind: "SlowEndpoint", facing: "east" } },
         },
       ],
     },
@@ -510,9 +528,9 @@ export default definePack({
       id: "fulfillment-outage",
       title: "When fulfillment goes down",
       brief:
-        "The fulfillment API will be down for a while during the sale. Fulfill every order within 50 ticks of its payment, and send no order to the DLQ.",
+        "The fulfillment API will be down for a while during the sale. Fulfill every order within 55 ticks of its payment, and send no order to the DLQ.",
       debrief:
-        "During the outage the breaker stopped calling, so orders waited in the queue instead of using up their retries. When the API came back, they all went through. Without it, every order in the outage burned its four tries and landed in the DLQ.",
+        "During the outage the breaker stopped calling, so orders waited in the queue instead of using up their retries. When the API came back, they all went through. Without it, the client kept calling a dead API, and every order that ran out of tries landed in the DLQ.",
       seed: 4,
       maxTicks: 900,
       map: [
@@ -529,9 +547,9 @@ export default definePack({
       },
       unlocked: ["belt", "RetryingClient", "BreakerClient", "DeadLetterQueue"],
       budget: { RetryingClient: 1, BreakerClient: 1, DeadLetterQueue: 1 },
-      faults: [{ kinds: ["RetryingClient", "BreakerClient"], timing: "beforeEffect", during: { from: 40, until: 58 } }],
+      faults: [{ kinds: ["RetryingClient", "BreakerClient"], timing: "beforeEffect", during: { from: 44, until: 68 } }],
       goals: [{ deliver: 20, type: "OrderFulfilled", at: "FulfillmentApi" }],
-      constraints: [{ kind: "noLoss" }, { kind: "maxDeadLettered", n: 0 }, { kind: "maxLatency", ticks: 50, type: "OrderFulfilled" }],
+      constraints: [{ kind: "noLoss" }, { kind: "maxDeadLettered", n: 0 }, { kind: "maxLatency", ticks: 55, type: "OrderFulfilled" }],
       hints: [
         { when: { on: "failed" }, text: "The fulfillment API is down. Every call fails until it comes back." },
         { when: { on: "breakerOpened" }, text: "The breaker is open: the client stopped calling, and new orders wait in the queue." },
@@ -548,7 +566,7 @@ export default definePack({
       },
       counterexamples: [
         {
-          why: "Without a breaker, every order that reaches the client during the outage uses up its retries and goes to the DLQ.",
+          why: "Without a breaker, the client keeps calling the dead API. Orders use up their four tries during the outage and go to the DLQ.",
           map: [
             "..........D..",
             "...>>>>>>>C>.",
@@ -559,7 +577,7 @@ export default definePack({
           legend: { C: { kind: "RetryingClient", facing: "east" }, D: { kind: "DeadLetterQueue", facing: "north" } },
         },
         {
-          why: "A long detour makes every order reach the client after the outage, so nothing fails, but every order is late.",
+          why: "A long enough detour holds every order until the API is back, so none runs out of tries, but every order is late.",
           map: [
             "..........D..",
             "...v.....>C>.",
