@@ -2,6 +2,8 @@ import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { createSim, loadPack, type Sim } from "../src/index.js";
 import { defineCatalog, definePack, type ScenarioDecl } from "../src/pack/authoring.js";
+import { inspect } from "../src/inspect.js";
+import type { MachineState } from "../src/sim/archetypes/machine.js";
 import { trace } from "../src/sim/sim.js";
 import { belt, finish, load, nothing, play, tagged } from "./helpers.js";
 
@@ -10,12 +12,13 @@ interface Options {
   readonly settlements?: number;
   readonly within?: number;
   readonly workers?: number;
+  readonly ticks?: number;
   readonly maxAttempts?: number;
   readonly duplicateChance?: number;
   readonly breaker?: { readonly opensAfter: number; readonly cooldown: number };
 }
 
-const catalog = ({ captures = 5, settlements = 5, within = 20, workers = 1, maxAttempts = 3, duplicateChance = 0, breaker }: Options) =>
+const catalog = ({ captures = 5, settlements = 5, within = 20, workers = 1, ticks = 2, maxAttempts = 3, duplicateChance = 0, breaker }: Options) =>
   defineCatalog({
     belt,
     events: {
@@ -59,7 +62,7 @@ const catalog = ({ captures = 5, settlements = 5, within = 20, workers = 1, maxA
           {
             consume: "Capture",
             join: { type: "Settlement", on: "paymentId", within, expired: { route: "exceptions" } },
-            ticks: 2,
+            ticks,
             emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "amount", "settled"] }],
           },
         ],
@@ -85,7 +88,7 @@ const legend = {
   X: { kind: "Exceptions", facing: "south" },
 } as const;
 
-const run = (options: Options, map = twoFeeds, extra: Partial<Pick<Level, "faults" | "goals">> = {}, each?: (sim: Sim) => void): Sim => {
+const run = (options: Options, map = twoFeeds, extra: Partial<Pick<Level, "faults" | "goals" | "maxTicks">> = {}, each?: (sim: Sim) => void): Sim => {
   const pack = load(
     definePack({
       id: "join",
@@ -152,6 +155,61 @@ describe("windowed joins", () => {
     expect(reconciled(sim)).toHaveLength(4);
   });
 
+  it("shows an expired half stuck behind an unlinked expired port in the inspector", () => {
+    const facts: string[] = [];
+    const watch = (sim: Sim) => {
+      const entity = entityAt(sim, 4, 1);
+      const matcher = entity === undefined ? undefined : sim.entities.get(entity);
+      if (entity === undefined || matcher?.archetype !== "machine" || matcher.state.outbox.length === 0 || facts.length > 0) return;
+      for (const fact of inspect(sim, { kind: "entity", entity })?.facts ?? [])
+        if (fact.kind === "event") facts.push(`${fact.label}: ${sim.log.get(fact.event).payload.paymentId}`);
+    };
+    run({ settlements: 4, within: 12 }, ["C>>v....", "...>M>L.", "B>>^...."], { goals: [{ deliver: 5, type: "Reconciled", at: "Ledger" }] }, watch);
+    expect(facts).toEqual(["Expired, waiting to send: p-5"]);
+  });
+
+  // The machine's facts, once, the first tick `when` holds for its state.
+  const machineFacts = (when: (state: MachineState) => boolean) => {
+    const facts: string[] = [];
+    const watch = (sim: Sim) => {
+      const entity = entityAt(sim, 3, 0);
+      const matcher = entity === undefined ? undefined : sim.entities.get(entity);
+      if (entity === undefined || matcher?.archetype !== "machine" || facts.length > 0 || !when(matcher.state)) return;
+      for (const fact of inspect(sim, { kind: "entity", entity })?.facts ?? []) {
+        if (fact.kind !== "event") continue;
+        const event = sim.log.get(fact.event);
+        facts.push(`${fact.label}: ${event.type} ${event.payload.paymentId}`);
+      }
+    };
+    return { facts, watch };
+  };
+
+  it("shows both halves of each pair waiting for a worker in the inspector", () => {
+    const { facts, watch } = machineFacts((state) => state.paired.length > 1);
+    run({ captures: 3, settlements: 3, ticks: 20 }, oneFeed, { goals: [{ deliver: 3, type: "Reconciled", at: "Ledger" }] }, watch);
+    expect(facts.filter((f) => f.startsWith("Paired"))).toEqual([
+      "Paired, waiting for a worker: Capture p-2",
+      "Paired with: Settlement p-2",
+      "Paired, waiting for a worker: Capture p-3",
+      "Paired with: Settlement p-3",
+    ]);
+  });
+
+  it("shows both halves held for a retry while the failed attempt's output waits to send", () => {
+    const { facts, watch } = machineFacts((state) => state.slots.some((s) => s.phase === "sending" && s.then !== null));
+    const fault = { kinds: ["Matcher"], chance: 1, timing: "afterEffect" } as const;
+    run({ captures: 1, settlements: 1 }, ["S>>M..", "...X.."], { faults: [fault] }, watch);
+    expect(facts).toEqual(["Worker 1: sending: Reconciled p-1", "Worker 1: held for attempt 2: Capture p-1", "Worker 1: joined with: Settlement p-1"]);
+  });
+
+  it("keeps a tick cheap while a large window holds no partners", { timeout: 2000 }, () => {
+    const sim = run({ captures: 1400, settlements: 1, within: 4000 }, oneFeed, { maxTicks: 3000, goals: [{ deliver: 2, type: "Reconciled", at: "Ledger" }] });
+    const entity = entityAt(sim, 3, 0);
+    const matcher = entity === undefined ? undefined : sim.entities.get(entity);
+    expect(matcher?.archetype === "machine" ? matcher.state.window.length : 0).toBe(1399);
+    expect(reconciled(sim).map((e) => e.payload.paymentId)).toEqual(["p-1"]);
+  });
+
   it("pairs a batch of 20 captures followed by 20 settlement lines with one worker", () => {
     const sim = run({ captures: 20, settlements: 20, within: 120, workers: 1 }, oneFeed, { goals: [{ deliver: 20, type: "Reconciled", at: "Ledger" }] });
     const types = tagged(sim.history, "accepted")
@@ -189,6 +247,10 @@ describe("windowed joins", () => {
       ["Settlement", "p-2"],
     ]);
     expect(reconciled(sim).map((e) => e.payload.paymentId)).toEqual(["p-1", "p-3", "p-4", "p-5"]);
+    for (const half of parked(sim)) {
+      const tags = trace(sim, half.id).timeline.map((t) => t.tag);
+      expect([tags.filter((t) => t === "failed").length, tags.filter((t) => t === "retrying").length]).toEqual([3, 2]);
+    }
   });
 
   it("conserves parcels on every tick while halves wait and a pair is in backoff", () => {
@@ -466,6 +528,13 @@ describe("loading a join", () => {
       expect(issues({}, more, [plain, joining("Refund", "Chargeback")])).toEqual([
         `catalog.kinds.M.recipes[2]: recipes[1] takes every Refund first, so this join never gets one`,
       ]);
+    });
+
+    it("rejects a recipe that consumes either of an earlier join's types", () => {
+      const plain = (consume: string) => ({ consume, where: { field: "paymentId", is: "p-1" }, ticks: 1, emit: [{ forward: "out" }] });
+      expect(issues({}, more, [plain("Settlement")])).toEqual([`${second}: recipes[0] takes every Settlement first, so this recipe never runs`]);
+      expect(issues({}, more, [plain("Capture")])).toEqual([`${second}: recipes[0] takes every Capture first, so this recipe never runs`]);
+      expect(issues({}, more, [plain("Refund")])).toEqual([]);
     });
 
     it("loads joins over different types, and a join behind a recipe with a where", () => {

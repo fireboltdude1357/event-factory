@@ -13,6 +13,7 @@ const catalog = defineCatalog({
   events: {
     Contact: { doc: "", version: 2, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } }, key: ["id"] },
     Texted: { doc: "", fields: { id: "string", phone: "string" }, key: ["id"] },
+    Staged: { doc: "", fields: { id: "string", phone: "string" }, key: ["id"] },
     Mailed: { doc: "", fields: { id: "string", email: "string" }, key: ["id"] },
   },
   kinds: {
@@ -74,6 +75,27 @@ const catalog = defineCatalog({
       unmatched: "refuse",
       failures: { maxAttempts: 1, exhausted: "drop" },
     },
+    // An upcast in two steps, through another type: Contact v1 to Staged, then Staged to Contact v2.
+    Stage: {
+      archetype: "machine",
+      title: "Stage",
+      doc: "",
+      outputs: { out: "front" },
+      workers: 1,
+      recipes: [{ consume: "Contact", ticks: 1, emit: [{ port: "out", produce: "Staged", copy: ["id", "phone"] }] }],
+      unmatched: "refuse",
+      failures: { maxAttempts: 1, exhausted: "drop" },
+    },
+    Finish: {
+      archetype: "machine",
+      title: "Finish",
+      doc: "",
+      outputs: { out: "front" },
+      workers: 1,
+      recipes: [{ consume: "Staged", ticks: 1, emit: [{ port: "out", produce: "Contact", copy: ["id"], set: { email: "unknown" } }] }],
+      unmatched: "refuse",
+      failures: { maxAttempts: 1, exhausted: "drop" },
+    },
     Mailer: {
       archetype: "machine",
       title: "Mailer",
@@ -108,6 +130,8 @@ const play = (map: readonly string[], source: "Crm" | "RepeatFast" | "RepeatSlow
           legend: {
             S: { kind: source, facing: "east" },
             T: { kind: "Touch", facing: "east" },
+            G: { kind: "Stage", facing: "east" },
+            F: { kind: "Finish", facing: "east" },
             O: { kind: "OldTexter", facing: "east" },
             U: { kind: "Upcaster", facing: "east" },
             M: { kind: "Mailer", facing: "east" },
@@ -188,6 +212,13 @@ describe("schema versions", () => {
     const upcasts = tagged(sim.history, "produced").filter((t) => sim.log.get(t.event).type === "Contact");
     expect(upcasts.map((t) => sim.log.get(t.event).correlation)).toEqual([v1.event]);
     expect(upcasts.map((t) => sim.duplicates.has(t.parcel))).toEqual([true]);
+  });
+
+  it("continues an operation through a step of another type, so only the second chain's upcast is a duplicate", () => {
+    const sim = play([".S>G>F>M>>K.", ".......v....", ".......D...."], "RepeatSlow");
+    const contacts = tagged(sim.history, "produced").filter((t) => sim.log.get(t.event).type === "Contact");
+    expect(contacts).toHaveLength(2);
+    expect(contacts.map((t) => sim.duplicates.has(t.parcel))).toEqual([false, true]);
   });
 
   it("shows an event type's versions with what each one added and dropped", () => {
