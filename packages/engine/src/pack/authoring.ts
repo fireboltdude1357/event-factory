@@ -85,12 +85,28 @@ type SourcePayload<Fs extends FieldDecls, Version> = {
 };
 
 /**
- * A payload at the current version, or at an older version with exactly that
- * version's fields. An event with no `versions` keeps `version` as a bare tag.
+ * A payload at an older version with exactly that version's fields, or with
+ * the current fields at the current version or a version `versions` leaves
+ * out, which is only a tag. An event with no `versions` keeps `version` as a
+ * bare tag.
  */
 type SourcePayloadOf<E extends EventDecl> = E extends { readonly versions: infer V }
-  ? SourcePayload<E["fields"], E extends { readonly version: infer C } ? C : 1> | { [N in keyof V]: SourcePayload<Extract<V[N], FieldDecls>, N> & { readonly version: N } }[keyof V]
+  ?
+      | SourcePayload<E["fields"], E extends { readonly version: infer C extends number } ? C | Exclude<Below<C>, VersionOf<keyof V>> : 1>
+      | { [N in keyof V]: SourcePayload<Extract<V[N], FieldDecls>, VersionOf<N>> & { readonly version: VersionOf<N> } }[keyof V]
   : SourcePayload<E["fields"], number>;
+
+/** A `versions` key as a number, so `{ "1": ... }` and `{ 1: ... }` both mean version 1. */
+type VersionOf<N> = N extends number ? N : N extends `${infer K extends number}` ? K : never;
+
+/** The whole numbers from 1 up to N - 1. */
+type Below<N extends number, Counted extends unknown[] = [unknown], Out = never> = number extends N
+  ? number
+  : N extends 0 | 1
+    ? Out
+    : Counted["length"] extends N
+      ? Out
+      : Below<N, [...Counted, unknown], Out | Counted["length"]>;
 
 /** Content predicate over one event type's payload, at any of its versions. Plain data, so the inspector can print it. */
 export type Where<E extends EventDecl> = WhereOn<AnyVersionFields<E>>;
