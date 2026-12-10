@@ -20,7 +20,7 @@ A pack describes one company's event system as game data: its events, its servic
 
 `--scenario <id>` checks one level. `--json` prints the full result, including each run's metrics and last 50 telemetry records.
 
-The editor catches most mistakes before `pack:check` does: an unknown event in a recipe, an emit on a port that is not in `outputs`, a `copy` field that is missing or has a different type on the produced event, a produced event field that neither `copy` nor `set` supplies, a `key` field the event lacks, a source payload of the wrong type, a goal or `inOrder` `at` that is not an external sink, a hint on a tag that cannot fire it, and an unknown kind in a legend. `pnpm typecheck` shows them. The loader repeats every check, so a pack written as plain JSON fails with the same paths. The loader is the gate. The editor misses a few cases, such as a `set` built by a helper that sometimes leaves a field out, and `pack:check` still reports them.
+The editor catches most mistakes before `pack:check` does: an unknown event in a recipe, an emit on a port that is not in `outputs`, a `copy` field that is missing or has a different type on the produced event, a produced event field that neither `copy` nor `set` supplies, a `key` or `partitionKey` field the event lacks, a partitioned broker without `partitions`, a source payload of the wrong type, a goal or `inOrder` `at` that is not an external sink, a hint on a tag that cannot fire it, and an unknown kind in a legend. `pnpm typecheck` shows them. The loader repeats every check, so a pack written as plain JSON fails with the same paths. The loader is the gate. The editor misses a few cases, such as a `set` built by a helper that sometimes leaves a field out, and `pack:check` still reports them.
 
 ## Mapping your system onto the four archetypes
 
@@ -30,6 +30,7 @@ Every building is one of four archetypes. Everything else is configuration of on
 | --- | --- |
 | Kafka topic, SNS topic, event bus with subscriptions | `broker` with `delivery: "fanout"`. Each linked out side is one subscriber. |
 | Service Bus queue, SQS queue, RabbitMQ work queue | `broker` with `delivery: "competing"`. Each event goes to one linked consumer. |
+| Kafka topic read by one consumer group, Kinesis stream, SQS FIFO with message groups | `broker` with `delivery: "partitioned"` and `partitions`, plus `partitionKey` on the event types. Each partition goes to one linked consumer, in order. Linking or unlinking a consumer is a rebalance. |
 | Consumer service that reacts to an event and publishes another | `machine` with a recipe that `consume`s one type and emits `produce`. |
 | Batch job | `machine` with a long `ticks` and several `workers`. If the job runs on a schedule and publishes, model it as a `source` with `every`. |
 | Inbound webhook, UI, partner feed | `source`. |
@@ -44,7 +45,7 @@ Every building is one of four archetypes. Everything else is configuration of on
 
 A kind describes code. One kind behaves the same in every level. If your company has "PaymentService with retries" and "PaymentService without", declare two kinds.
 
-Not modeled: joins or aggregation across events, per-key partition ordering (`inOrder` checks order per source building), and payload fields that change between versions (`version` is a number tag).
+Not modeled: joins or aggregation across events, and payload fields that change between versions (`version` is a number tag).
 
 ## Events
 
@@ -62,6 +63,7 @@ events: {
 - `fields` types are `"string"`, `"number"`, `"boolean"`, or a tuple of strings, which is an enum. Numbers must be finite.
 - `doc` is Markdown the player reads in the inspector. Write it in your company's words. The game is documentation.
 - `key` names the fields that identify the business operation. The idempotency key is the type, `:`, and the JSON of the value, such as `OrderPlaced:"ord-14"`. With several fields it is the JSON array of their values, such as `Transfer:["acct-1","op-7"]`. JSON keeps a value such as `ord-14/Billing.0.0` from spelling a key derived from causation. Declare it on any event an idempotent sink receives, so a retry that re-creates the event dedupes the way your real system does. Without `key`, the engine derives one from causation: the root event's source kind, stream and count, plus `/Kind.recipe.emit` for each machine step, such as `Storefront#0.3/PaymentService.0.0`. Two kinds that handle the same event produce different keys. Two buildings of one kind on two fanout branches produce the same key, because they perform the same operation.
+- `partitionKey` names the one field whose order matters, such as `accountId` or `conversationId`. A partitioned broker keeps events with the same value of it in order, and `inOrder` with `per: "partitionKey"` checks order per value. It is separate from `key`: `key` names one business operation, `partitionKey` names the stream of operations that must stay in order. Give two event types the same `partitionKey` field when their events must land in the same partition.
 - `version` (default 1) is stamped on new events. A source payload can override it to mix versions.
 - `color` is optional and is a hex color, `"#f97316"` or `"#f93"`. The loader picks one from a palette when it is missing. The game also gives each event type a silhouette by its position in `events`, so the first five types never differ by color alone.
 
@@ -94,7 +96,9 @@ OrdersQueue: { archetype: "broker", delivery: "competing", capacity: 8, whenFull
 
 - `competing` gives each event to one consumer, round-robin over linked sides. A slow consumer gets fewer events. With no consumer linked, events wait in the buffer.
 - `fanout` gives each event to every linked side, as the same event. Its subscribers are the out sides that have a belt or building attached, up to three. A subscriber linked later sees only later events. With no subscriber linked, events are dropped.
-- `capacity` is the buffer size. For fanout it is per subscriber. `whenFull: "block"` refuses new events, which pushes back. `"drop"` loses them.
+- `partitioned` needs `partitions: n`. An event's partition is a stable hash of the JSON of its `partitionKey` value, modulo `n`. The event type is not part of the hash, so two types with the same partition key field and value share a partition. An event type without `partitionKey` is partitioned by its idempotency key. Partition `p` belongs to linked side number `p mod linked` of the linked out sides, counted in the order front, left, right. Each tick, every linked side whose link is free takes the earliest buffered event of a partition it owns, so events with one key leave the broker in publish order. With more consumers than partitions, the extra consumers stay idle. With no consumer linked, events wait in the buffer. Linking or unlinking a consumer mid-run moves partitions, and events already sent to the old owner can then be overtaken.
+- `capacity` is the buffer size. For fanout it is per subscriber. For partitioned it is one buffer shared by every partition. `whenFull: "block"` refuses new events, which pushes back. `"drop"` loses them.
+- Order can still break after a partitioned broker. A consumer with `workers > 1`, or one that retries an event while another worker finishes the next event of the same key, reorders that key. A partition consumer in a level that checks per-key order should run `workers: 1`.
 
 ### machine
 
@@ -180,13 +184,13 @@ A goal counts first-time deliveries at an external sink: `{ deliver: 20, type: "
 | `noDuplicateEffects` | An external sink without dedupe applies a key twice. |
 | `maxDeadLettered`, `n` | More than `n` events are dead-lettered. |
 | `maxLatency`, `ticks`, optional `type` | An external sink applies an event more than `ticks` after its root event was created. A duplicate the sink applies counts. A duplicate it ignores applies nothing and does not count. |
-| `inOrder`, optional `at` | A sink receives events from one source building out of their publish order. |
+| `inOrder`, optional `at`, optional `per` | A sink applies events from one source building out of their publish order. With `per: "partitionKey"`, only events with the same partition key value on their root event are compared, so cross-key interleaving is allowed. An event whose root type has no `partitionKey` falls into one group per source, so the check then equals the default `per: "source"`. A duplicate the sink ignores applies nothing and is not checked. |
 
 A violated constraint loses the level at once. The level is won when every goal is met and the factory has settled: every finite source has emitted its count and no event is left on a belt or in a building. This waits out a late duplicate or drop. A factory that never settles is decided at `maxTicks`: won if every goal is met, lost otherwise.
 
 ### Hints
 
-`{ when: { tick: 60 }, text }` fires at a tick. `{ when: { on: "stalled", kind: "PaymentService" }, text }` fires the first time that telemetry tag appears, optionally only for one kind. Tags: `emitted`, `accepted`, `produced`, `failed`, `retrying`, `deadLettered`, `dropped`, `delivered`, `duplicateApplied`, `duplicateIgnored`, `outOfOrder`, `stalled`, `unstalled`. The run's own records (`objectiveProgress`, `hint`, `finished`) are not hint tags, and the editor and loader reject them.
+`{ when: { tick: 60 }, text }` fires at a tick. `{ when: { on: "stalled", kind: "PaymentService" }, text }` fires the first time that telemetry tag appears, optionally only for one kind. Tags: `emitted`, `accepted`, `produced`, `failed`, `retrying`, `deadLettered`, `dropped`, `delivered`, `duplicateApplied`, `duplicateIgnored`, `outOfOrder`, `keyOutOfOrder`, `stalled`, `unstalled`. The run's own records (`objectiveProgress`, `hint`, `finished`) are not hint tags, and the editor and loader reject them.
 
 ## When a check fails
 
