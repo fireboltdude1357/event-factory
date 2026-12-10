@@ -52,13 +52,20 @@ const sameEntry = (entry: LegendEntry, cell: Extract<Cell, { kind: "building" }>
 /**
  * Writes a grid back as rows and a legend. A building keeps the character
  * `previous` gave it when the entry still matches, then tries the first letter
- * of its kind, then any free letter or digit.
+ * of its kind, then any free letter or digit, then letters past ASCII, so no
+ * two entries ever share a character.
  */
 export function writeGrid(grid: Grid, previous: Legend): { readonly map: readonly string[]; readonly legend: Legend } {
   const taken = new Set(reserved)
   for (const cell of grid.cells) if (cell.kind === "unknown") taken.add(cell.char)
   const legend: Record<string, LegendEntry> = {}
   const assigned = new Map<string, string>()
+  // The loader takes any single character outside `reserved`, so the pool never runs out: À, Á, Â and on.
+  let code = 0xc0
+  const spare = () => {
+    while (taken.has(String.fromCharCode(code))) code++
+    return String.fromCharCode(code)
+  }
   const charFor = (cell: Extract<Cell, { kind: "building" }>): string => {
     const id = `${cell.id}|${cell.facing}|${cell.locked}`
     const known = assigned.get(id)
@@ -66,7 +73,7 @@ export function writeGrid(grid: Grid, previous: Legend): { readonly map: readonl
     const kept = Object.entries(previous).find(([char, entry]) => !taken.has(char) && sameEntry(entry, cell))?.[0]
     const initial = cell.id.charAt(0)
     const candidates = [kept, initial.toUpperCase(), initial.toLowerCase(), ..."ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuwxyz0123456789"]
-    const char = candidates.find((c): c is string => c !== undefined && c.length === 1 && !taken.has(c)) ?? "?"
+    const char = candidates.find((c): c is string => c !== undefined && c.length === 1 && !taken.has(c)) ?? spare()
     taken.add(char)
     assigned.set(id, char)
     legend[char] = cell.locked ? { kind: cell.id, facing: cell.facing } : { kind: cell.id, facing: cell.facing, locked: false }

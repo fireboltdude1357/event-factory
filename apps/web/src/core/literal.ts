@@ -24,21 +24,27 @@ const rank = (key: string) => {
 
 const keyText = (key: string) => (identifier.test(key) ? key : JSON.stringify(key))
 
+/**
+ * Each child is formatted once, at the indent it would have on its own line.
+ * The value prints inline when every child came out on one line and the whole
+ * fits in `width`, and one child per line otherwise.
+ */
 function literal(value: unknown, indent: string, key: string | null): string {
+  const inner = `${indent}  `
   if (Array.isArray(value)) {
     const items: unknown[] = value
-    const inline = `[${items.map((v) => literal(v, indent, null)).join(", ")}]`
+    const parts = items.map((v) => literal(v, inner, null))
+    const inline = `[${parts.join(", ")}]`
     if (key !== "map" && !inline.includes("\n") && indent.length + inline.length <= width) return inline
-    const inner = `${indent}  `
-    return `[\n${items.map((v) => `${inner}${literal(v, inner, null)},`).join("\n")}\n${indent}]`
+    return `[\n${parts.map((p) => `${inner}${p},`).join("\n")}\n${indent}]`
   }
   if (typeof value === "object" && value !== null) {
     const entries = Object.entries(value).filter(([, v]) => v !== undefined)
     if (entries.length === 0) return "{}"
-    const inline = `{ ${entries.map(([k, v]) => `${keyText(k)}: ${literal(v, indent, k)}`).join(", ")} }`
+    const parts = entries.map(([k, v]) => `${keyText(k)}: ${literal(v, inner, k)}`)
+    const inline = `{ ${parts.join(", ")} }`
     if (!inline.includes("\n") && indent.length + inline.length <= width) return inline
-    const inner = `${indent}  `
-    return `{\n${entries.map(([k, v]) => `${inner}${keyText(k)}: ${literal(v, inner, k)},`).join("\n")}\n${indent}}`
+    return `{\n${parts.map((p) => `${inner}${p},`).join("\n")}\n${indent}}`
   }
   return JSON.stringify(value) ?? "undefined"
 }
