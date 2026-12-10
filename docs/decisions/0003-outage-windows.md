@@ -18,3 +18,11 @@ An outage is a scheduled condition of the environment, not luck. Every layout se
 - A level that uses an outage is calibrated for timing as well as luck. Its counterexamples should include a layout that times its way around the window, such as a long belt that holds events until the outage ends, and the level should rule that out with `maxLatency`.
 - The window is in ticks from the start of the run. It does not move when the player rewinds, because a rewind starts the run again at tick 0.
 - No other fault field changes, and a pack without `during` loads and runs as before. `order-processing`'s `pack:check` output is byte-identical before and after.
+
+## Traffic spikes follow the same rule
+
+Date: 2026-12-10. Decision D19 in `docs/plans/2026-12-10-event-factory-v2.md`.
+
+A scenario's `traffic: { every, length, factor, growth }` makes every source emit `factor + k * growth` times as often during spike k, which starts at tick `every * (k + 1)` and lasts `length` ticks. Like an outage, a spike is a condition of the environment, so it is scheduled by tick, and every layout sees the same spikes. A source that emits inside a spike schedules its next emission sooner, at a fractional tick, so each spike sends more than the last even past one event a tick. A stream comes due at most `maxDuePerTick` (16) times a tick, so a huge factor, or one that growth raised over a long endless run, cannot keep one tick minting forever. A source still sends at most one event a tick, so a drop source drops the rest and every line eventually breaks. Payload and duplicate rolls still hash the stream and its count, so the nth event of a stream has the same payload in every layout. What a layout changes is when a `whenBlocked: "wait"` source gets to emit, and so how many events it sends during a spike. Replays stay identical, and a scenario without `traffic` runs as before.
+
+An endless run reuses the same scenario with `maxTicks` lifted, so it adds no new rule. The level's `maxTicks` stays the bar: `pack:check` requires the reference solution to win there, and the game counts an endless run that reaches it as a win.

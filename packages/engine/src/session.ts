@@ -28,6 +28,13 @@ export interface SessionSnapshot {
   readonly palette: readonly { readonly id: KindId | "belt"; readonly title: string; readonly remaining: number | "unlimited" }[];
   /** Hints fired so far, newest last. */
   readonly hints: readonly string[];
+  /** An endless run: the level with no `maxTicks`, which ends only when a constraint breaks. */
+  readonly endless: boolean;
+  /**
+   * The tick an endless run reached the level's `maxTicks` with every goal met
+   * and no constraint broken, which a normal run counts as a win. Null before that.
+   */
+  readonly passedAt: Tick | null;
 }
 
 /** Everything the canvas draws. Built fresh per call from owned arrays; cheap at a few hundred parcels. */
@@ -124,6 +131,8 @@ export interface Session {
   rewind(): void;
   /** Loads the reference solution; used by the "show me" button and the e2e smoke. */
   loadSolution(): void;
+  /** Switches between the level and its endless run, back at tick 0 with the layout kept. Only for a scenario with `endless`. */
+  setEndless(on: boolean): void;
 
   /** Current picture, interpolated between ticks from the session's own clock. */
   frame(): RenderFrame;
@@ -151,6 +160,8 @@ export interface SessionOptions {
   readonly ticksPerSecond?: number;
   /** Injected so tests can drive time. Default: requestAnimationFrame. */
   readonly frames?: (onFrame: (nowMs: number) => void) => () => void;
+  /** Start in the endless run. Ignored unless the scenario has `endless`. */
+  readonly endless?: boolean;
 }
 
 /** Most ticks one frame may run. A slow frame skips time instead of spiralling. */
@@ -260,7 +271,11 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
   const watches = (tag: "outOfOrder" | "keyOutOfOrder", kind: KindId): boolean =>
     scenario.constraints.some((c) => c.kind === "inOrder" && c.per === (tag === "outOfOrder" ? "source" : "partitionKey") && (c.at === "anyExternal" || c.at === kind));
 
-  let sim: Sim = createSim(pack, scenario);
+  let endless = scenario.endless && options.endless === true;
+  // An endless run is the same scenario with no time limit.
+  const played = () => (endless ? { ...scenario, maxTicks: Number.POSITIVE_INFINITY } : scenario);
+  let sim: Sim = createSim(pack, played());
+  let passedAt: Tick | null = null;
   const shows = (t: Telemetry): boolean => {
     if (t.tag !== "outOfOrder" && t.tag !== "keyOutOfOrder") return true;
     const placed = sim.layout.placements.get(t.entity);
@@ -293,9 +308,11 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
       };
     }),
     hints,
+    endless,
+    passedAt,
   });
 
-  const visible = () => [sim, sim.status, sim.metrics, sim.layout, hints, clock, speed] as const;
+  const visible = () => [sim, sim.status, sim.metrics, sim.layout, hints, clock, speed, passedAt] as const;
   let shown = visible();
   let snapshot = build();
 
@@ -323,7 +340,11 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
   };
 
   const advance = (ticks: number) => {
-    for (let i = 0; i < ticks && sim.status.kind === "running"; i++) publish(sim.step());
+    for (let i = 0; i < ticks && sim.status.kind === "running"; i++) {
+      publish(sim.step());
+      // Only the deadline tick counts. A run short of a goal there has lost the level, as a normal run would.
+      if (endless && passedAt === null && sim.tick === scenario.maxTicks && sim.status.kind === "running" && sim.status.goals.every((g) => g.met)) passedAt = sim.tick;
+    }
     if (sim.status.kind === "finished") halt();
   };
 
@@ -342,7 +363,8 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
 
   const restart = () => {
     halt();
-    sim = createSim(pack, scenario);
+    sim = createSim(pack, played());
+    passedAt = null;
     hints = [];
     run++;
   };
@@ -401,6 +423,14 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
     },
     rewind() {
       const layout = [...sim.layout.placements.values()];
+      restart();
+      restore(layout);
+      refresh();
+    },
+    setEndless(on) {
+      if (!scenario.endless || on === endless) return;
+      const layout = [...sim.layout.placements.values()];
+      endless = on;
       restart();
       restore(layout);
       refresh();

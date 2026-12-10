@@ -28,6 +28,22 @@ export function constraintText(pack: Pack, c: Constraint): string {
   }
 }
 
+export const ticksText = (n: number) => `${n} ${n === 1 ? "tick" : "ticks"}`
+
+/** The spike badge. Growth like 0.1 makes factors such as 3.4000000000000004, so it shows two decimals at most. */
+export const spikeText = (factor: number) => `spike ×${Number(factor.toFixed(2))}`
+
+/**
+ * Where an unassisted endless run that lasted `ticks` stands against the level's bar, the tick `passedAt` names or null.
+ * An endless run ends only on a broken rule, so one that ended on the bar tick without passing broke a rule there.
+ */
+export function barText(passedAt: number | null, ticks: number, bar: number): string {
+  if (passedAt !== null) return `Past the level's bar of ${ticksText(bar)}, so the level counts as complete.`
+  if (ticks < bar) return `${ticksText(bar - ticks)} short of the level's bar of ${bar}.`
+  if (ticks === bar) return `A rule broke at tick ${bar}, the level's bar, so the level is not complete.`
+  return `Past the level's bar of ${ticksText(bar)}, but not every goal was met at tick ${bar}, so the level is not complete.`
+}
+
 /** Why a finished level was lost, in one sentence, or null when it was won. */
 export function lossText(pack: Pack, status: Finished): string | null {
   if (status.outcome.kind === "won") return null

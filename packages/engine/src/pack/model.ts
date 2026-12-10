@@ -214,6 +214,39 @@ export interface Hint {
     | { readonly kind: "tick"; readonly tick: number };
 }
 
+/**
+ * Traffic spikes, scheduled by tick like an outage window. Spike k (from 0)
+ * starts at tick `every * (k + 1)` and lasts `length` ticks. During it every
+ * source emits `factor + k * growth` times as often. `length < every`, so
+ * spikes never touch.
+ */
+export interface Traffic {
+  readonly every: number;
+  readonly length: number;
+  readonly factor: number;
+  readonly growth: number;
+}
+
+/** The spike running at `tick` and how many times as often sources emit in it, or null between spikes. Pure in the tick. */
+export function spikeAt(traffic: Traffic | null, tick: number): { readonly index: number; readonly factor: number } | null {
+  if (traffic === null || tick < traffic.every) return null;
+  const index = Math.floor(tick / traffic.every) - 1;
+  if (tick - traffic.every * (index + 1) >= traffic.length) return null;
+  return { index, factor: traffic.factor + index * traffic.growth };
+}
+
+/**
+ * The most times a stream can come due in one tick. Past one a tick the extra events drop or wait anyway, and the cap
+ * keeps a huge factor, or one that growth has raised over a long endless run, from minting without end in one tick.
+ */
+export const maxDuePerTick = 16;
+
+/** Ticks, possibly fractional, from an emission at `tick` to the stream's next one, for a stream that emits every `every` ticks. */
+export function emitInterval(traffic: Traffic | null, every: number, tick: number): number {
+  const spike = spikeAt(traffic, tick);
+  return spike === null ? every : Math.max(every / spike.factor, 1 / maxDuePerTick);
+}
+
 export interface Scenario {
   readonly id: ScenarioId;
   readonly title: string;
@@ -230,6 +263,10 @@ export interface Scenario {
   readonly unlocked: ReadonlySet<KindId | "belt">;
   readonly budget: ReadonlyMap<KindId, number>;
   readonly faults: readonly Fault[];
+  /** Traffic spikes on every source, or null for steady traffic. */
+  readonly traffic: Traffic | null;
+  /** The level offers an endless run: the same level with no `maxTicks`, scored by ticks survived. Its sources never run out. */
+  readonly endless: boolean;
   readonly goals: readonly [Goal, ...Goal[]];
   readonly constraints: readonly Constraint[];
   readonly hints: readonly Hint[];

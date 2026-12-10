@@ -56,10 +56,10 @@ It passes when the dev server is alive with its recorded start time and is the o
 
 ```sh
 node .agents/skills/verify/scripts/drive.mjs \
-  --url http://localhost:<port>/ --out .verify/runs/$run_id/artifacts [--flow all|levels|build|retry|inspect|idle|phone]
+  --url http://localhost:<port>/ --out .verify/runs/$run_id/artifacts [--flow all|levels|build|retry|inspect|idle|phone|endless]
 ```
 
-`browser.mjs` launches `/usr/sbin/chromium` (`CHROME_PATH` names another) with `--use-gl=angle --use-angle=gl-egl --ignore-gpu-blocklist`, which put it on the GPU. Without them headless Chromium renders on SwiftShader, its CPU renderer. Extra Chrome flags go in `CHROME_ARGS`, split on spaces. To drive a Chrome you already run, set `WIN_CHROME_CDP` to its DevTools endpoint, and `--url` must load in that Chrome. The script prints one `pass` or `FAIL` line per step and exits 1 on any failure. The `build`, `retry`, `inspect` and `phone` flows use the example pack's coordinates. Choose `--flow levels` and `--flow idle` for any other pack. Each flow records its own video under `artifacts/video/<flow>/`. Convert one for a PR with `ffmpeg -i artifacts/video/build/*.webm -c:v libx264 -pix_fmt yuv420p artifacts/build.mp4`.
+`browser.mjs` launches `/usr/sbin/chromium` (`CHROME_PATH` names another) with `--use-gl=angle --use-angle=gl-egl --ignore-gpu-blocklist`, which put it on the GPU. Without them headless Chromium renders on SwiftShader, its CPU renderer. Extra Chrome flags go in `CHROME_ARGS`, split on spaces. To drive a Chrome you already run, set `WIN_CHROME_CDP` to its DevTools endpoint, and `--url` must load in that Chrome. The script prints one `pass` or `FAIL` line per step and exits 1 on any failure. The `build`, `retry`, `inspect`, `phone` and `endless` flows use the example pack's coordinates. Choose `--flow levels` and `--flow idle` for any other pack. Each flow records its own video under `artifacts/video/<flow>/`. Convert one for a PR with `ffmpeg -i artifacts/video/build/*.webm -c:v libx264 -pix_fmt yuv420p artifacts/build.mp4`.
 
 Pick the recipe from `references/features/` for the feature under test.
 

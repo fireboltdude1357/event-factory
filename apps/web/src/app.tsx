@@ -1,6 +1,6 @@
 import { loadPack, type Pack, type PackInvalid, type Scenario, type Session } from "@event-factory/engine"
 import { Effect, Result } from "effect"
-import { useSyncExternalStore } from "react"
+import { useEffect, useSyncExternalStore } from "react"
 import packSource from "virtual:pack"
 import { useLevel, useSession } from "./core/level"
 import { LevelScreen as LevelLook } from "./look/level"
@@ -13,29 +13,38 @@ const subscribeHash = (onChange: () => void) => {
   window.addEventListener("hashchange", onChange)
   return () => window.removeEventListener("hashchange", onChange)
 }
-/** A fragment with malformed percent-encoding names no level, so it shows the level list. */
-const readHash = () => {
+const readHash = () => window.location.hash.replace(/^#\/?/, "")
+
+/**
+ * `#/<scenarioId>` opens a level and `#/<scenarioId>/endless` its endless run.
+ * The id is percent-encoded, so its own slashes never split it. A fragment
+ * with malformed percent-encoding names no level, so it shows the level list.
+ */
+const parseRoute = (hash: string): { readonly id: string; readonly endless: boolean } => {
+  const [id = "", mode] = hash.split("/")
   try {
-    return decodeURIComponent(window.location.hash.replace(/^#\/?/, ""))
+    return { id: decodeURIComponent(id), endless: mode === "endless" }
   } catch {
-    return ""
+    return { id: "", endless: false }
   }
 }
 
-const open = (scenarioId: string) => {
-  window.location.hash = scenarioId === "" ? "" : `/${encodeURIComponent(scenarioId)}`
+const open = (scenarioId: string, endless = false) => {
+  window.location.hash = scenarioId === "" ? "" : `/${encodeURIComponent(scenarioId)}${endless ? "/endless" : ""}`
 }
 
 export function App() {
-  const route = useSyncExternalStore(subscribeHash, readHash)
+  const route = parseRoute(useSyncExternalStore(subscribeHash, readHash))
   if (Result.isFailure(loaded)) return <PackIssues error={loaded.failure} />
   const pack = loaded.success
-  const scenario = pack.scenarios.find((s) => s.id === route)
-  return scenario ? <Level key={scenario.id} pack={pack} scenario={scenario} /> : <LevelSelect pack={pack} onOpen={open} />
+  const scenario = pack.scenarios.find((s) => s.id === route.id)
+  // Keyed by level only, so switching to the endless run and back keeps the session and its layout.
+  return scenario ? <Level key={scenario.id} pack={pack} scenario={scenario} endless={route.endless} /> : <LevelSelect pack={pack} onOpen={open} />
 }
 
-function Level({ pack, scenario }: { readonly pack: Pack; readonly scenario: Scenario }) {
+function Level({ pack, scenario, endless }: { readonly pack: Pack; readonly scenario: Scenario; readonly endless: boolean }) {
   const session = useSession(pack, scenario)
+  useEffect(() => session?.setEndless(endless), [session, endless])
   return session ? <Playing pack={pack} scenario={scenario} session={session} /> : null
 }
 
