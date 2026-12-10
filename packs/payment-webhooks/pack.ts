@@ -69,7 +69,7 @@ const catalog = defineCatalog({
 
     CheckoutProvider: {
       archetype: "source",
-      title: "Payment provider (two events)",
+      title: "Provider (2 events)",
       doc: "Sends `CheckoutCompleted` and `PaymentSucceeded` for each order. They travel separately, so the payment often overtakes its checkout. If the endpoint is busy, the provider waits.",
       glyph: "P",
       emits: [
@@ -81,7 +81,7 @@ const catalog = defineCatalog({
 
     BusyProvider: {
       archetype: "source",
-      title: "Payment provider (busy day)",
+      title: "Provider (busy day)",
       doc: "Sends a `PaymentSucceeded` every few seconds through a sale. If the merchant's queue is full, the provider waits.",
       glyph: "P",
       emits: [{ type: "PaymentSucceeded", every: 4, count: 20, payloads: [paymentV1("pay-")] }],
@@ -90,7 +90,7 @@ const catalog = defineCatalog({
 
     UpgradingProvider: {
       archetype: "source",
-      title: "Payment provider (after the v2 upgrade)",
+      title: "Provider (v1 + v2)",
       doc: "The merchant moved its endpoint to API v2. New events arrive as v2. Events created before the upgrade keep their v1 shape on every retry, so for a while both arrive.",
       glyph: "P",
       emits: [
@@ -124,7 +124,7 @@ const catalog = defineCatalog({
 
     SlowEndpoint: {
       archetype: "machine",
-      title: "endpoint (work, then reply)",
+      title: "endpoint (reply last)",
       doc: "Receives the webhook, runs fulfillment right there for 8 ticks, and only then sends `200 OK` out its left side. The provider waits on the reply the whole time.",
       glyph: "E",
       outputs: { out: "front", reply: "left" },
@@ -145,7 +145,7 @@ const catalog = defineCatalog({
 
     FastEndpoint: {
       archetype: "machine",
-      title: "endpoint (reply, then queue)",
+      title: "endpoint (reply first)",
       doc: "Receives the webhook, sends `200 OK` out its left side, and passes the event out its front for a worker to process. It takes 1 tick. If its front is blocked, it cannot take the next webhook.",
       glyph: "E",
       outputs: { out: "front", reply: "left" },
@@ -163,7 +163,7 @@ const catalog = defineCatalog({
 
     PatientFulfiller: {
       archetype: "machine",
-      title: "fulfillment (waits for the other event)",
+      title: "fulfillment (waits)",
       doc: "Needs an order's payment and its checkout. Whichever arrives first waits up to 40 ticks for the other, then the two become a `ShipmentRequested`. One still alone after 40 ticks goes out its right side.",
       glyph: "J",
       outputs: { out: "front", late: "right" },
@@ -182,7 +182,7 @@ const catalog = defineCatalog({
 
     EagerFulfiller: {
       archetype: "machine",
-      title: "fulfillment (no waiting)",
+      title: "fulfillment (no wait)",
       doc: "Needs an order's payment and its checkout, and assumes they arrive together. An event whose partner is not there within 2 ticks is given up on and goes out its right side.",
       glyph: "J",
       outputs: { out: "front", late: "right" },
@@ -201,7 +201,7 @@ const catalog = defineCatalog({
 
     RetryingClient: {
       archetype: "machine",
-      title: "fulfillment client",
+      title: "API client",
       doc: "Calls the fulfillment API for each paid order, 2 calls at a time. A failed call is tried again after 3 ticks, 4 tries in all, then the order goes to the DLQ on its left side.",
       glyph: "C",
       outputs: { out: "front", dlq: "left" },
@@ -213,7 +213,7 @@ const catalog = defineCatalog({
 
     BreakerClient: {
       archetype: "machine",
-      title: "fulfillment client (breaker)",
+      title: "API client + breaker",
       doc: "The same client with a circuit breaker. After 2 failed calls in a row it stops calling for 12 ticks and leaves new orders waiting in the queue. Then it tries one call. If that works, it carries on; if not, it waits again.",
       glyph: "C",
       outputs: { out: "front", dlq: "left" },
@@ -275,7 +275,7 @@ const catalog = defineCatalog({
 
     PlainOrders: {
       archetype: "sink",
-      title: "orders table (plain insert)",
+      title: "orders (plain insert)",
       doc: "Inserts a row and ships the order for every `OrderFulfilled` it gets. It never checks `eventId`, so a second delivery of the same event ships the order twice.",
       glyph: "O",
       accepts: ["OrderFulfilled"],
@@ -285,7 +285,7 @@ const catalog = defineCatalog({
 
     Orders: {
       archetype: "sink",
-      title: "orders table (unique event id)",
+      title: "orders (unique id)",
       doc: "Stores each `OrderFulfilled` with its `eventId` in a unique column. An `eventId` it has already stored is skipped, so a redelivered webhook ships nothing.",
       glyph: "O",
       accepts: ["OrderFulfilled"],
@@ -356,7 +356,7 @@ export default definePack({
       brief:
         "The payment provider sends a `PaymentSucceeded` webhook for every paid order. It delivers at least once, so some events arrive twice with the same `eventId`. Ship every order exactly once.",
       debrief:
-        "A webhook can always arrive again. Keying the orders table on the provider's `eventId` turned every redelivery into a no-op, so twelve orders shipped twelve times, not fifteen.",
+        "A webhook can always arrive again. Keying the orders table on the provider's `eventId` turned every redelivery into a no-op, so each order shipped once however many times its webhook arrived.",
       seed: 1,
       maxTicks: 600,
       map: [
@@ -370,7 +370,7 @@ export default definePack({
       goals: [{ deliver: 12, type: "OrderFulfilled" }],
       constraints: [{ kind: "noLoss" }, { kind: "noDuplicateEffects" }],
       hints: [
-        { when: { tick: 40 }, text: "Click the provider: about one event in four is sent twice. Click each orders table to see what it does with a repeat." },
+        { when: { tick: 40 }, text: "Click the provider: about one event in four is sent twice. Click each kind of orders table to see what it does with a repeat." },
         { when: { on: "duplicateIgnored" }, text: "The orders table saw an `eventId` it already had and skipped it. That is the redelivery doing no harm." },
       ],
       solution: {
@@ -538,8 +538,8 @@ export default definePack({
       ],
       solution: {
         map: [
-          "...........D.",
-          "...>>>>>>>>C.",
+          "..........D..",
+          "...>>>>>>>C>.",
           ".............",
           ".............",
           ".............",
@@ -550,8 +550,8 @@ export default definePack({
         {
           why: "Without a breaker, every order that reaches the client during the outage uses up its retries and goes to the DLQ.",
           map: [
-            "...........D.",
-            "...>>>>>>>>C.",
+            "..........D..",
+            "...>>>>>>>C>.",
             ".............",
             ".............",
             ".............",
@@ -561,9 +561,9 @@ export default definePack({
         {
           why: "A long detour makes every order reach the client after the outage, so nothing fails, but every order is late.",
           map: [
-            "...........D.",
-            "...v......>C.",
-            "...v>>>>>>^..",
+            "..........D..",
+            "...v.....>C>.",
+            "...v>>>>>^...",
             "...v^<<<<<<<<",
             "...>>>>>>>>>^",
           ],
@@ -584,6 +584,7 @@ export default definePack({
       map: [
         ".............",
         "............M",
+        ".............",
         ".P..........O",
         ".............",
       ],
@@ -605,8 +606,9 @@ export default definePack({
       solution: {
         map: [
           ".............",
-          "..>>1>>>>>>>.",
-          "..V2>>>>>>>>.",
+          "...>>>1>>>>>.",
+          "...^..v......",
+          "..>V>2>>>>>>.",
           ".............",
         ],
         legend: {
@@ -619,9 +621,10 @@ export default definePack({
         {
           why: "The v1 handler alone copies `receiptEmail`, which v2 events no longer have, so every v2 payment fails and goes to the DLQ.",
           map: [
-            "....D........",
-            "..>>1>>>>>>>.",
-            "..^.>>>>>>>>.",
+            "......D......",
+            "..>>>>1>>>>>.",
+            "..^...v......",
+            "..^...>>>>>>.",
             ".............",
           ],
           legend: { "1": { kind: "HandlerV1", facing: "east" }, D: { kind: "DeadLetterQueue", facing: "north" } },
@@ -631,8 +634,9 @@ export default definePack({
           map: [
             ".............",
             ".............",
-            "..>2>>>>>>>>.",
-            "...D.........",
+            ".............",
+            "..>>>2>>>>>>.",
+            ".....D.......",
           ],
           legend: { "2": { kind: "HandlerV2", facing: "east" }, D: { kind: "DeadLetterQueue", facing: "south" } },
         },
