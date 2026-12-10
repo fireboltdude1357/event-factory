@@ -1,10 +1,17 @@
 /**
- * The screen a URL fragment names. `#/<scenarioId>` plays a level, `#/:edit`
- * starts a new level in the editor and `#/:edit/<scenarioId>` edits a copy.
- * Ids are written with encodeURIComponent, which always escapes `:`, so no
- * level id can reach the editor's prefix.
+ * The screen a URL fragment names within one pack. `#/<scenarioId>` plays a
+ * level, `#/:edit` starts a new level in the editor and `#/:edit/<scenarioId>`
+ * edits a copy. Ids are written with encodeURIComponent, which always escapes
+ * `:`, so no level id can reach the editor's prefix.
+ *
+ * On the shelf every fragment starts with the pack id, `#/<packId>/<scenarioId>`,
+ * and `#/` alone is the shelf. encodeURIComponent escapes `/`, so the pack id
+ * always ends at the first one.
  */
 export type Route = { readonly kind: "level"; readonly id: string } | { readonly kind: "edit"; readonly from: string | null }
+
+/** A shelf fragment: the pack it names, `""` for the shelf itself, and the screen within that pack. */
+export type ShelfRoute = { readonly pack: string; readonly route: Route }
 
 const editPrefix = ":edit"
 
@@ -17,14 +24,25 @@ const decode = (text: string) => {
   }
 }
 
-export function parseRoute(hash: string): Route {
-  const path = hash.replace(/^#\/?/, "")
+const strip = (hash: string) => hash.replace(/^#\/?/, "")
+
+function parsePath(path: string): Route {
   if (path === editPrefix) return { kind: "edit", from: null }
   if (path.startsWith(`${editPrefix}/`)) return { kind: "edit", from: decode(path.slice(editPrefix.length + 1)) }
   return { kind: "level", id: decode(path) }
 }
 
+export const parseRoute = (hash: string): Route => parsePath(strip(hash))
+
 export function routeHash(route: Route): string {
   if (route.kind === "edit") return route.from === null ? `/${editPrefix}` : `/${editPrefix}/${encodeURIComponent(route.from)}`
   return route.id === "" ? "" : `/${encodeURIComponent(route.id)}`
 }
+
+export function parseShelfRoute(hash: string): ShelfRoute {
+  const path = strip(hash)
+  const slash = path.indexOf("/")
+  return slash === -1 ? { pack: decode(path), route: parsePath("") } : { pack: decode(path.slice(0, slash)), route: parsePath(path.slice(slash + 1)) }
+}
+
+export const shelfHash = ({ pack, route }: ShelfRoute): string => (pack === "" ? "/" : `/${encodeURIComponent(pack)}${routeHash(route)}`)
