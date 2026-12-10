@@ -1,5 +1,5 @@
 import type { Pack, PackSource } from "@event-factory/engine"
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
 import { addCounterexample, decodeDraft, mapSize, removeCounterexample, resizeDraft, type Draft, type LayerId, type Proof } from "../core/draft"
 import { useEditor, type EditorController } from "../core/editor"
 import { Result } from "effect"
@@ -65,12 +65,23 @@ function LayerBar({ editor }: { readonly editor: EditorController }) {
   const layers: readonly LayerId[] = ["map", "solution", ...counters.map((_, i) => i)]
   return (
     <div className="toy-plastic flex flex-col gap-2 bg-[#3d5a80] p-2" style={{ borderRadius: 16 }}>
-      <div role="tablist" aria-label="Layer" className="flex flex-wrap gap-1.5">
-        {layers.map((l) => (
-          <button key={String(l)} type="button" role="tab" aria-selected={layer === l} onClick={() => setLayer(l)} className={`${key} px-2.5 py-1 text-sm ${layer === l ? "bg-[#ffd60a]" : "bg-panel"}`}>
-            {layerName(l)}
-          </button>
-        ))}
+      <div className="flex flex-wrap gap-1.5">
+        <div role="tablist" aria-label="Layer" className="flex flex-wrap gap-1.5" onKeyDown={(e) => arrowKeys(e, layers, layer, setLayer)}>
+          {layers.map((l) => (
+            <button
+              key={String(l)}
+              type="button"
+              role="tab"
+              data-tab={String(l)}
+              aria-selected={layer === l}
+              tabIndex={layer === l ? 0 : -1}
+              onClick={() => setLayer(l)}
+              className={`${key} px-2.5 py-1 text-sm ${layer === l ? "bg-[#ffd60a]" : "bg-panel"}`}
+            >
+              {layerName(l)}
+            </button>
+          ))}
+        </div>
         <button
           type="button"
           className={`${key} bg-raised px-2.5 py-1 text-sm`}
@@ -110,7 +121,18 @@ function LayerBar({ editor }: { readonly editor: EditorController }) {
 }
 
 type Page = "level" | "rules" | "export"
+const pages: readonly Page[] = ["level", "rules", "export"]
 const pageNames: Record<Page, string> = { level: "Level", rules: "Rules", export: "Export" }
+
+/** ArrowLeft and ArrowRight step through a tablist's tabs and focus the new one, as the level screen's tabs do. */
+function arrowKeys<T extends string | number>(e: KeyboardEvent<HTMLElement>, tabs: readonly T[], current: T, select: (tab: T) => void) {
+  const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0
+  if (step === 0) return
+  e.preventDefault()
+  const next = tabs[(tabs.indexOf(current) + step + tabs.length) % tabs.length] ?? current
+  select(next)
+  e.currentTarget.querySelector<HTMLElement>(`[data-tab="${next}"]`)?.focus()
+}
 
 /** The clipboard: what the loader and the check say, then the level's settings, its rules and the export. */
 function SidePanel({ editor, pack }: { readonly editor: EditorController; readonly pack: Pack }) {
@@ -120,13 +142,15 @@ function SidePanel({ editor, pack }: { readonly editor: EditorController; readon
       <section className="toy-paper min-h-0 flex-1 overflow-y-auto px-3.5 pb-4 pt-3">
         <Issues editor={editor} />
         {editor.checked && <ProofBlock editor={editor} />}
-        <div role="tablist" aria-label="Editor pages" className="mt-4 flex gap-1 border-b-2 border-ink">
-          {(["level", "rules", "export"] as const).map((p) => (
+        <div role="tablist" aria-label="Editor pages" className="mt-4 flex gap-1 border-b-2 border-ink" onKeyDown={(e) => arrowKeys(e, pages, page, setPage)}>
+          {pages.map((p) => (
             <button
               key={p}
               type="button"
               role="tab"
+              data-tab={p}
               aria-selected={page === p}
+              tabIndex={page === p ? 0 : -1}
               onClick={() => setPage(p)}
               className={`-mb-0.5 rounded-t-lg border-2 border-b-0 px-3 py-1 font-display text-sm font-semibold ${page === p ? "border-ink bg-[#fffdf6]" : "border-transparent text-dim hover:text-ink"}`}
             >
@@ -205,26 +229,61 @@ function ProofBlock({ editor }: { readonly editor: EditorController }) {
   )
 }
 
-/** A number input that keeps what the author is typing until it is a whole number. */
-function NumberField({ label, value, min, onChange, placeholder }: { readonly label: string; readonly value: number | undefined; readonly min: number; readonly onChange: (n: number | undefined) => void; readonly placeholder?: string }) {
-  const [text, setText] = useState(value === undefined ? "" : String(value))
+type NumberFieldProps = {
+  readonly label: string
+  /** The accessible name when the visible label is elsewhere. */
+  readonly ariaLabel?: string
+  readonly value: number | undefined
+  readonly min: number
+  readonly max?: number
+  readonly placeholder?: string
+  /** Apply the value on blur or Enter instead of on every keystroke, for changes that lose data on the way, such as a resize. */
+  readonly onCommitOnly?: boolean
+} & ({ readonly optional: true; readonly onChange: (n: number | undefined) => void } | { readonly optional?: false; readonly onChange: (n: number) => void })
+
+/**
+ * A whole-number input. It keeps what the author types, marks text outside
+ * `min`..`max` as invalid, and puts the value in effect back on blur when the
+ * text was not accepted. Empty text means undefined only when `optional`.
+ */
+function NumberField(props: NumberFieldProps) {
+  const { label, ariaLabel, value, min, max, placeholder, onCommitOnly = false } = props
+  const shown = value === undefined ? "" : String(value)
+  const [text, setText] = useState(shown)
   useEffect(() => {
-    setText((t) => (Number(t) === value && t !== "" ? t : value === undefined ? "" : String(value)))
+    setText((t) => (Number(t) === value && t !== "" ? t : shown))
   }, [value])
+  /** The value the text stands for, or null when the field rejects it. */
+  const read = (t: string): { readonly n: number | undefined } | null => {
+    if (t.trim() === "") return props.optional ? { n: undefined } : null
+    const n = Number(t)
+    return Number.isInteger(n) && n >= min && (max === undefined || n <= max) ? { n } : null
+  }
+  const emit = (n: number | undefined) => (props.optional ? props.onChange(n) : n !== undefined && props.onChange(n))
+  const settle = () => {
+    const accepted = read(text)
+    if (accepted === null) setText(shown)
+    else if (onCommitOnly && accepted.n !== value) emit(accepted.n)
+  }
+  const invalid = read(text) === null
   return (
     <label className="block text-xs font-semibold text-dim">
       {label}
       <input
-        className={field}
+        className={`${field} aria-invalid:border-alarm`}
         inputMode="numeric"
+        aria-label={ariaLabel}
+        aria-invalid={invalid}
+        title={invalid ? (max === undefined ? `A whole number, ${min} or more` : `A whole number from ${min} to ${max}`) : undefined}
         value={text}
         placeholder={placeholder}
         onChange={(e) => {
           setText(e.target.value)
-          if (e.target.value.trim() === "") return onChange(undefined)
-          const n = Number(e.target.value)
-          if (Number.isInteger(n) && n >= min) onChange(n)
+          const accepted = read(e.target.value)
+          if (accepted !== null && !onCommitOnly) emit(accepted.n)
         }}
+        onBlur={settle}
+        onKeyDown={(e) => e.key === "Enter" && settle()}
       />
     </label>
   )
@@ -248,6 +307,11 @@ function Block({ title, children }: { readonly title: string; readonly children:
   )
 }
 
+/** The largest map side the editor makes. */
+const maxSide = 40
+/** Check runs on the page's main thread, so the editor caps a level's length. The shipped levels run 900 ticks at most. */
+const tickLimit = 10_000
+
 function LevelPage({ editor }: { readonly editor: EditorController }) {
   const { draft, update } = editor
   const set = (patch: Partial<Draft>) => update((d) => ({ ...d, ...patch }), true)
@@ -258,10 +322,10 @@ function LevelPage({ editor }: { readonly editor: EditorController }) {
       <div className="grid grid-cols-2 gap-2">
         <TextField label="Id" value={draft.id} onChange={(id) => set({ id })} />
         <TextField label="Title" value={draft.title} onChange={(title) => set({ title })} />
-        <NumberField label="Seed" value={draft.seed} min={0} onChange={(seed) => seed !== undefined && set({ seed })} />
-        <NumberField label="Max ticks" value={draft.maxTicks} min={1} onChange={(maxTicks) => maxTicks !== undefined && set({ maxTicks })} />
-        <NumberField label="Width" value={width} min={1} onChange={(w) => w !== undefined && w <= 40 && update((d) => resizeDraft(d, w, height))} />
-        <NumberField label="Height" value={height} min={1} onChange={(h) => h !== undefined && h <= 40 && update((d) => resizeDraft(d, width, h))} />
+        <NumberField label="Seed" value={draft.seed} min={0} onChange={(seed) => set({ seed })} />
+        <NumberField label="Max ticks" value={draft.maxTicks} min={1} max={tickLimit} onChange={(maxTicks) => set({ maxTicks })} />
+        <NumberField label="Width" value={width} min={1} max={maxSide} onCommitOnly onChange={(w) => update((d) => resizeDraft(d, w, mapSize(d).height))} />
+        <NumberField label="Height" value={height} min={1} max={maxSide} onCommitOnly onChange={(h) => update((d) => resizeDraft(d, mapSize(d).width, h))} />
       </div>
       <TextField label="Brief (Markdown, shown before the level)" area value={draft.brief} onChange={(brief) => set({ brief })} />
       <TextField
@@ -315,9 +379,11 @@ function RulesPage({ editor, pack }: { readonly editor: EditorController; readon
                 <div className="w-24">
                   <NumberField
                     label=""
+                    ariaLabel={`Budget for ${name}`}
                     placeholder="no limit"
                     value={budget[id]}
                     min={0}
+                    optional
                     onChange={(n) => {
                       const { [id]: _, ...rest } = budget
                       set({ budget: n === undefined ? rest : { ...rest, [id]: n } })
@@ -334,7 +400,7 @@ function RulesPage({ editor, pack }: { readonly editor: EditorController; readon
         <ul className="space-y-2">
           {draft.goals.map((g, i) => (
             <li key={i} className="grid grid-cols-[4.5rem_minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-1.5" data-goal={i}>
-              <NumberField label="Deliver" value={g.deliver} min={1} onChange={(n) => n !== undefined && set({ goals: replace(draft.goals, i, { ...g, deliver: n }) })} />
+              <NumberField label="Deliver" value={g.deliver} min={1} onChange={(n) => set({ goals: replace(draft.goals, i, { ...g, deliver: n }) })} />
               <Select label="Event" value={g.type ?? ""} options={[["", "any event"], ...events.map((e) => [e, e] as const)]} onChange={(type) => set({ goals: replace(draft.goals, i, type === "" ? omit(g, "type") : { ...g, type }) })} />
               <Select label="At" value={g.at ?? ""} options={[["", "any external"], ...externals.map((k) => [k, title(k)] as const)]} onChange={(at) => set({ goals: replace(draft.goals, i, at === "" ? omit(g, "at") : { ...g, at }) })} />
               <button type="button" aria-label={`Remove goal ${i + 1}`} disabled={draft.goals.length === 1} className={small} onClick={() => set({ goals: removeAt(draft.goals, i) })}>
@@ -365,9 +431,9 @@ function RulesPage({ editor, pack }: { readonly editor: EditorController; readon
                 onChange={(kind) => isConstraintKind(kind) && set({ constraints: replace(constraints, i, fresh(kind)) })}
               />
               {c.kind === "maxDeadLettered" ? (
-                <NumberField label="n" value={c.n} min={0} onChange={(n) => n !== undefined && set({ constraints: replace(constraints, i, { ...c, n }) })} />
+                <NumberField label="n" value={c.n} min={0} onChange={(n) => set({ constraints: replace(constraints, i, { ...c, n }) })} />
               ) : c.kind === "maxLatency" ? (
-                <NumberField label="Ticks" value={c.ticks} min={1} onChange={(ticks) => ticks !== undefined && set({ constraints: replace(constraints, i, { ...c, ticks }) })} />
+                <NumberField label="Ticks" value={c.ticks} min={1} onChange={(ticks) => set({ constraints: replace(constraints, i, { ...c, ticks }) })} />
               ) : c.kind === "inOrder" ? (
                 <Select label="At" value={c.at ?? ""} options={[["", "any external"], ...externals.map((k) => [k, title(k)] as const)]} onChange={(at) => set({ constraints: replace(constraints, i, at === "" ? { kind: "inOrder" } : { kind: "inOrder", at }) })} />
               ) : (
@@ -476,7 +542,10 @@ function ExportPage({ editor }: { readonly editor: EditorController }) {
           type="button"
           className={`${key} bg-[#2ec36b] px-3 py-1.5 text-sm text-white`}
           onClick={() => {
-            navigator.clipboard.writeText(editor.exported).then(
+            // Outside a secure context the browser has no clipboard API at all.
+            const clipboard: Clipboard | undefined = navigator.clipboard
+            if (clipboard === undefined) return setCopied("failed")
+            clipboard.writeText(editor.exported).then(
               () => setCopied("copied"),
               () => setCopied("failed"),
             )

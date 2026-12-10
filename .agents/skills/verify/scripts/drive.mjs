@@ -362,12 +362,50 @@ async function editorFlow() {
     const id = page.getByLabel("Id", { exact: true })
     await act(() => id.fill("when-payments-fail"))
     const issues = page.getByRole("region", { name: "Issues" })
-    const issueText = (await issues.innerText().catch(() => "")).replace(/\s+/g, " ")
+    const duplicate = issues.getByRole("listitem").filter({ hasText: 'duplicate scenario id "when-payments-fail"' })
+    const issuePath = (await appears(duplicate)) ? await duplicate.locator("code").innerText() : "(no duplicate id issue)"
     const blocked = await button(page, "Check").isDisabled()
-    await issues.scrollIntoViewIfNeeded().catch(() => {})
+    await issues.scrollIntoViewIfNeeded()
     await shot(`editor-${tag}-issue`)
-    record(`editor-${tag}-issue-at-path`, issueText.includes("id") && issueText.includes("duplicate scenario id") && blocked, `${issueText}; Check disabled: ${blocked}`)
+    record(`editor-${tag}-issue-at-path`, issuePath === "id" && blocked, `issue path "${issuePath}"; Check disabled: ${blocked}`)
     await act(() => id.fill("when-payments-fail-copy"))
+
+    // Width applies on Enter or blur, so typing "20" over "12" never passes through width 2 and crops the layers.
+    const retype = async (label, text, end) => {
+      await act(() => page.getByLabel(label, { exact: true }).selectText())
+      await page.keyboard.type(text)
+      await page.keyboard.press(end)
+    }
+    await retype("Width", "20", "Enter")
+    const widened = await page.getByLabel("Width", { exact: true }).inputValue()
+    await retype("Width", "12", "Tab")
+    await press(page.getByRole("tab", { name: "Export" }))
+    const resized = await page.getByLabel("Exported level").innerText()
+    record(`editor-${tag}-resize-keeps-layers`, widened === "20" && resized.includes('"..........L."') && resized.includes('".....v...>.."'), `width went to ${widened} and back to 12 by keystrokes; the ledger and the solution row survived: ${resized.includes('"..........L."') && resized.includes('".....v...>.."')}`)
+
+    // Arrow keys move between the editor's pages, and each budget input names its part.
+    await page.getByRole("tab", { name: "Export" }).focus()
+    await page.keyboard.press("ArrowRight")
+    const wrapped = await page.getByRole("tab", { name: "Level" }).getAttribute("aria-selected")
+    await page.keyboard.press("ArrowRight")
+    const rules = page.getByRole("tab", { name: "Rules" })
+    const rulesFocused = await rules.evaluate((el) => el === document.activeElement)
+    const budgets = await page.getByRole("textbox", { name: /^Budget for / }).count()
+    record(`editor-${tag}-tabs-and-budget-names`, wrapped === "true" && (await rules.getAttribute("aria-selected")) === "true" && rulesFocused && budgets > 0, `ArrowRight wrapped to Level: ${wrapped}; then Rules selected and focused: ${rulesFocused}; ${budgets} budget inputs named "Budget for …"`)
+
+    // A number the field rejects is marked while typed and put back on blur, so the field never shows a value the draft lacks.
+    await press(page.getByRole("tab", { name: "Level" }))
+    const maxTicks = page.getByLabel("Max ticks", { exact: true })
+    const before = await maxTicks.inputValue()
+    await act(() => maxTicks.fill("100000000"))
+    const flagged = await maxTicks.getAttribute("aria-invalid")
+    await page.keyboard.press("Tab")
+    const seed = page.getByLabel("Seed", { exact: true })
+    const seedBefore = await seed.inputValue()
+    await act(() => seed.fill(""))
+    await page.keyboard.press("Tab")
+    const after = [await maxTicks.inputValue(), await seed.inputValue()]
+    record(`editor-${tag}-number-fields-reject-bad-input`, flagged === "true" && after[0] === before && after[1] === seedBefore, `max ticks 100000000 marked invalid: ${flagged}; after blur max ticks ${after[0]} (was ${before}), seed ${after[1]} (was ${seedBefore})`)
 
     // A reload keeps the draft.
     await page.reload()
@@ -402,6 +440,11 @@ async function editorFlow() {
     await page.getByRole("button", { name: "Copy", exact: true }).scrollIntoViewIfNeeded()
     await shot(`editor-${tag}-export`)
     writeFileSync(join(args.out, `editor-${tag}-export.ts.txt`), exported)
+    // A page outside a secure context has no clipboard API; Copy must say so rather than throw.
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }))
+    await press(button(page, "Copy"))
+    const refused = await appears(page.getByRole("status").filter({ hasText: "The browser refused" }))
+    record(`editor-${tag}-copy-without-clipboard`, refused, refused ? "Copy with no clipboard API showed the select-and-copy message" : "no message")
     const proof = proveExport(exported, tag)
     record(`editor-${tag}-export-passes-pack-check`, proof.ok, proof.detail)
     record(`editor-${tag}-steps`, true, `${steps} user actions from the level screen to the export`)
