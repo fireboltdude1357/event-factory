@@ -43,4 +43,13 @@ describe("pack:check", () => {
     expect(exitCode).toBe(2);
     expect(text).toContain('scenarios[0].solution.map[0]: placing "K" at column 2 was rejected after load (overBudget)');
   });
+
+  it("prints a winning counterexample's verdict in --json with its own four fields", () => {
+    const winning = { ...pack, scenarios: pack.scenarios.map((s) => ({ ...s, counterexamples: [...s.counterexamples, { why: "the solution again", placements: s.solution }] })) };
+    const { text, exitCode } = formatResult(Effect.runSync(checkLoaded(winning, null)), true);
+    expect(exitCode).toBe(1);
+    const verdict: unknown = JSON.parse(text).verdicts[0];
+    expect(Object.keys(verdict ?? {}).sort()).toEqual(["kind", "report", "scenario", "why"]);
+    expect(verdict).toMatchObject({ kind: "counterexampleWon", why: "the solution again" });
+  });
 });

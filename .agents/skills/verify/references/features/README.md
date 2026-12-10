@@ -35,3 +35,4 @@ Each feature file starts with an H1 title and one paragraph, then four H2 sectio
 - [Inspector](./inspector.md) covers docs and live facts for buildings, belts, events and palette kinds.
 - [Endless runs](./endless.md) covers traffic spikes, the endless run, ticks survived and the best run.
 - [Feel](./feel.md) covers what the map animates, the ending, sound and the idle map.
+- [Editor](./editor.md) covers building a level in the browser, proving it, playing it and exporting it.

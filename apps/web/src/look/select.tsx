@@ -3,11 +3,20 @@ import { Still } from "../core/board"
 import { Markdown } from "../core/markdown"
 import { parOf, useBestRuns, useProgress } from "../core/progress"
 import { startFrame } from "../core/stills"
+import { routeHash } from "../core/route"
 import { confettiColors } from "./draw"
 import { paint } from "./paint"
 
 /** The level list as a shelf of model kits: each level a boxed kit showing its starting board. */
-export function LevelSelect({ pack, onOpen }: { readonly pack: Pack; readonly onOpen: (scenarioId: string, endless?: boolean) => void }) {
+export function LevelSelect({
+  pack,
+  onOpen,
+  onEdit,
+}: {
+  readonly pack: Pack
+  readonly onOpen: (scenarioId: string, endless?: boolean) => void
+  readonly onEdit: () => void
+}) {
   const progress = useProgress(pack)
   const runs = useBestRuns(pack)
   const done = pack.scenarios.filter((s) => progress.has(s.id)).length
@@ -32,6 +41,9 @@ export function LevelSelect({ pack, onOpen }: { readonly pack: Pack; readonly on
             <p className="font-display text-base font-semibold">
               {done} of {pack.scenarios.length} levels complete
             </p>
+            <button type="button" onClick={onEdit} className="toy-key ml-auto bg-raised px-3 py-1.5 font-display text-sm font-semibold" style={{ borderRadius: 999 }}>
+              ✎ Level editor
+            </button>
           </div>
         </header>
 
@@ -45,7 +57,7 @@ export function LevelSelect({ pack, onOpen }: { readonly pack: Pack; readonly on
             return (
               <li key={s.id} className="flex flex-col gap-2.5">
                 <a
-                  href={`#/${encodeURIComponent(s.id)}`}
+                  href={`#${routeHash({ kind: "level", id: s.id })}`}
                   data-level={s.id}
                   onClick={(e) => {
                     e.preventDefault()

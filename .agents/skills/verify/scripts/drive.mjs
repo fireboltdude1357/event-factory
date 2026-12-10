@@ -1,11 +1,14 @@
 // Drives the running game through its real UI and writes screenshots,
 // recordings and results.json to --out. Exit 1 when any step fails.
 //
-//   node .agents/skills/verify/scripts/drive.mjs --url http://localhost:5391 --out .verify/runs/<id>/artifacts [--flow all|levels|build|retry|inspect|idle|phone|endless]
+//   node .agents/skills/verify/scripts/drive.mjs --url http://localhost:5391 --out .verify/runs/<id>/artifacts [--flow all|levels|build|retry|inspect|idle|phone|editor|endless]
 //
-// browser.mjs says which browser it drives.
-import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+// browser.mjs says which browser it drives. Run it from the repo root: the
+// editor flow runs `pnpm pack:check` on the level it exports.
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
 const { values: args } = parseArgs({
@@ -16,7 +19,7 @@ const { values: args } = parseArgs({
   },
 })
 if (!args.url || !args.out) throw new Error("--url and --out are required")
-const flows = { levels: levelsFlow, build: buildFlow, retry: retryFlow, inspect: inspectFlow, idle: idleFlow, phone: phoneFlow, endless: endlessFlow }
+const flows = { levels: levelsFlow, build: buildFlow, retry: retryFlow, inspect: inspectFlow, idle: idleFlow, phone: phoneFlow, editor: editorFlow, endless: endlessFlow }
 if (args.flow !== "all" && !Object.hasOwn(flows, args.flow))
   throw new Error(`unknown --flow ${args.flow}; expected all|${Object.keys(flows).join("|")}`)
 mkdirSync(args.out, { recursive: true })
@@ -455,6 +458,171 @@ async function endlessFlow() {
   await shot("endless-card-best")
   record("endless-best-kept", card.includes(`best run ${own.ticks} ticks`) && progress.startsWith("1 of"), `after a reload the card says "${card.replace(/\s+/g, " ")}" and the list "${progress}"`)
   await context.close()
+}
+
+// The editor, at both viewports: copy the last example level, move the ledger
+// down a row, reroute the solution to it, prove it, play it and export it.
+// Then the export goes into a scratch copy of the pack, which must pass pack:check.
+async function editorFlow() {
+  for (const viewport of [desktop, phone]) {
+    const tag = viewport === phone ? "phone" : "desktop"
+    const touch = viewport === phone
+    const { context, page, shot } = await open(viewport, `editor-${tag}`)
+    let steps = 0
+    const act = async (fn) => {
+      steps++
+      await fn()
+    }
+    const press = (locator) => act(() => (touch ? locator.tap() : locator.click()))
+    const paintCell = async (x, y) => {
+      const p = await cellCenter(page, x, y)
+      await act(() => (touch ? page.touchscreen.tap(p.x, p.y) : page.mouse.click(p.x, p.y)))
+    }
+    const pickPiece = (title) => press(page.getByRole("group", { name: "Pieces" }).getByRole("button", { name: title, exact: true }))
+    const face = async (facing) => {
+      const rotate = page.getByRole("button", { name: /^Rotate, facing/ })
+      for (let i = 0; i < 4 && (await rotate.getAttribute("aria-label")) !== `Rotate, facing ${facing}`; i++) await press(rotate)
+    }
+
+    await openLevel(page, 3)
+    await press(button(page, "Edit a copy"))
+    await page.getByRole("tablist", { name: "Layer" }).waitFor()
+    await page.locator("canvas[data-cell]").waitFor()
+    await page.waitForTimeout(400)
+    await shot(`editor-${tag}-open`)
+    const opened = page.url().endsWith("#/:edit/when-payments-fail")
+    record(`editor-${tag}-opens-from-level`, opened, `Edit a copy opened ${page.url()}`)
+
+    // The map: the ledger moves from (10, 1) to (10, 2).
+    await press(page.getByRole("tab", { name: "Map" }))
+    await pickPiece("Erase")
+    await paintCell(10, 1)
+    await pickPiece("General ledger")
+    await face("east")
+    await paintCell(10, 2)
+    await shot(`editor-${tag}-map`)
+
+    // The solution: the line turns down at column 9 and runs into the ledger.
+    await press(page.getByRole("tab", { name: "Solution" }))
+    await pickPiece("Kafka partition")
+    await face("south")
+    await paintCell(9, 1)
+    await face("east")
+    await paintCell(9, 2)
+    await shot(`editor-${tag}-solution`)
+
+    // An overlay cannot paint over the map, and a broken draft names its issue and cannot be checked.
+    await paintCell(1, 1)
+    const toast = await page.getByRole("status").filter({ hasText: "part of the map" }).count()
+    record(`editor-${tag}-overlay-refuses-map-cell`, toast > 0, toast > 0 ? "painting a belt on the storefront's cell was refused with a toast" : "no toast")
+    await press(page.getByRole("tab", { name: "Level" }))
+    const id = page.getByLabel("Id", { exact: true })
+    await act(() => id.fill("when-payments-fail"))
+    const issues = page.getByRole("region", { name: "Issues" })
+    const duplicate = issues.getByRole("listitem").filter({ hasText: 'duplicate scenario id "when-payments-fail"' })
+    const issuePath = (await appears(duplicate)) ? await duplicate.locator("code").innerText() : "(no duplicate id issue)"
+    const blocked = await button(page, "Check").isDisabled()
+    await issues.scrollIntoViewIfNeeded()
+    await shot(`editor-${tag}-issue`)
+    record(`editor-${tag}-issue-at-path`, issuePath === "id" && blocked, `issue path "${issuePath}"; Check disabled: ${blocked}`)
+    await act(() => id.fill("when-payments-fail-copy"))
+
+    // Width applies on Enter or blur, so typing "20" over "12" never passes through width 2 and crops the layers.
+    const retype = async (label, text, end) => {
+      await act(() => page.getByLabel(label, { exact: true }).selectText())
+      await page.keyboard.type(text)
+      await page.keyboard.press(end)
+    }
+    await retype("Width", "20", "Enter")
+    const widened = await page.getByLabel("Width", { exact: true }).inputValue()
+    await retype("Width", "12", "Tab")
+    await press(page.getByRole("tab", { name: "Export" }))
+    const resized = await page.getByLabel("Exported level").innerText()
+    record(`editor-${tag}-resize-keeps-layers`, widened === "20" && resized.includes('"..........L."') && resized.includes('".....v...>.."'), `width went to ${widened} and back to 12 by keystrokes; the ledger and the solution row survived: ${resized.includes('"..........L."') && resized.includes('".....v...>.."')}`)
+
+    // Arrow keys move between the editor's pages, and each budget input names its part.
+    await page.getByRole("tab", { name: "Export" }).focus()
+    await page.keyboard.press("ArrowRight")
+    const wrapped = await page.getByRole("tab", { name: "Level" }).getAttribute("aria-selected")
+    await page.keyboard.press("ArrowRight")
+    const rules = page.getByRole("tab", { name: "Rules" })
+    const rulesFocused = await rules.evaluate((el) => el === document.activeElement)
+    const budgets = await page.getByRole("textbox", { name: /^Budget for / }).count()
+    record(`editor-${tag}-tabs-and-budget-names`, wrapped === "true" && (await rules.getAttribute("aria-selected")) === "true" && rulesFocused && budgets > 0, `ArrowRight wrapped to Level: ${wrapped}; then Rules selected and focused: ${rulesFocused}; ${budgets} budget inputs named "Budget for …"`)
+
+    // A number the field rejects is marked while typed and put back on blur, so the field never shows a value the draft lacks.
+    await press(page.getByRole("tab", { name: "Level" }))
+    const maxTicks = page.getByLabel("Max ticks", { exact: true })
+    const before = await maxTicks.inputValue()
+    await act(() => maxTicks.fill("100000000"))
+    const flagged = await maxTicks.getAttribute("aria-invalid")
+    await page.keyboard.press("Tab")
+    const seed = page.getByLabel("Seed", { exact: true })
+    const seedBefore = await seed.inputValue()
+    await act(() => seed.fill(""))
+    await page.keyboard.press("Tab")
+    const after = [await maxTicks.inputValue(), await seed.inputValue()]
+    record(`editor-${tag}-number-fields-reject-bad-input`, flagged === "true" && after[0] === before && after[1] === seedBefore, `max ticks 100000000 marked invalid: ${flagged}; after blur max ticks ${after[0]} (was ${before}), seed ${after[1]} (was ${seedBefore})`)
+
+    // A reload keeps the draft.
+    await page.reload()
+    await page.getByRole("tablist", { name: "Layer" }).waitFor()
+    await page.getByRole("tab", { name: "Export" }).click()
+    const kept = await page.getByLabel("Exported level").innerText()
+    record(`editor-${tag}-reload-keeps-draft`, kept.includes('"..........L."') && kept.includes('".....v...>.."'), "after a reload the export still has the moved ledger and the new solution row")
+
+    await press(button(page, "Check"))
+    const check = page.getByRole("region", { name: "Check" })
+    await check.waitFor()
+    const checkText = await check.innerText()
+    await check.scrollIntoViewIfNeeded()
+    await shot(`editor-${tag}-check`)
+    const solutionWins = (await check.locator('[data-proof="Solution"]').innerText()).includes("Won at tick")
+    const counterLoses = (await check.locator('[data-proof="Counterexample 1"]').innerText()).includes("Lost at tick")
+    record(`editor-${tag}-check`, checkText.startsWith("Check passed") && solutionWins && counterLoses, checkText.replace(/\s+/g, " ").slice(0, 300))
+
+    await press(button(page, "▶ Play"))
+    await page.locator("canvas[data-cell]").waitFor()
+    await press(button(page, "Show solution"))
+    await press(button(page, "Play"))
+    await press(button(page, "8×"))
+    const played = await outcome(page)
+    await page.waitForTimeout(1500)
+    await shot(`editor-${tag}-played`)
+    record(`editor-${tag}-play-draft`, played.startsWith("Level complete"), played)
+    await press(button(page, "Back to editor").first())
+
+    await press(page.getByRole("tab", { name: "Export" }))
+    const exported = await page.getByLabel("Exported level").innerText()
+    await page.getByRole("button", { name: "Copy", exact: true }).scrollIntoViewIfNeeded()
+    await shot(`editor-${tag}-export`)
+    writeFileSync(join(args.out, `editor-${tag}-export.ts.txt`), exported)
+    // A page outside a secure context has no clipboard API; Copy must say so rather than throw.
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }))
+    await press(button(page, "Copy"))
+    const refused = await appears(page.getByRole("status").filter({ hasText: "The browser refused" }))
+    record(`editor-${tag}-copy-without-clipboard`, refused, refused ? "Copy with no clipboard API showed the select-and-copy message" : "no message")
+    const proof = proveExport(exported, tag)
+    record(`editor-${tag}-export-passes-pack-check`, proof.ok, proof.detail)
+    record(`editor-${tag}-steps`, true, `${steps} user actions from the level screen to the export`)
+    await context.close()
+  }
+}
+
+/** Pastes an exported level into a scratch copy of the example pack outside packs/ and runs pack:check on it. */
+function proveExport(exported, tag) {
+  const repo = process.cwd()
+  const dir = mkdtempSync(join(tmpdir(), `ef-export-${tag}-`))
+  const pack = readFileSync(resolve(repo, "packs/order-processing/pack.ts"), "utf8")
+  const end = pack.lastIndexOf("\n  ],\n});")
+  if (end === -1) return { ok: false, detail: "could not find the end of scenarios in the example pack" }
+  writeFileSync(join(dir, "pack.ts"), `${pack.slice(0, end)}\n${exported}${pack.slice(end)}`)
+  // The pack imports @event-factory/engine/author, which resolves through the workspace's packs/node_modules.
+  symlinkSync(resolve(repo, "packs/node_modules"), join(dir, "node_modules"))
+  const run = spawnSync("pnpm", ["pack:check", dir], { cwd: repo, encoding: "utf8" })
+  writeFileSync(join(args.out, `editor-${tag}-pack-check.txt`), `${run.stdout}${run.stderr}\nexit ${run.status}\n`)
+  const line = run.stdout.split("\n").find((l) => l.includes("when-payments-fail-copy")) ?? "(no line for the exported level)"
+  return { ok: run.status === 0 && line.startsWith("✓"), detail: `pack:check ${dir} exited ${run.status}: ${line.trim()}` }
 }
 
 for (const [name, run] of Object.entries(flows)) {

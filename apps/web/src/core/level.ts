@@ -1,5 +1,6 @@
 import {
   createSession,
+  type RenderFrame,
   outSides,
   shapeOf,
   type BuildingShape,
@@ -15,6 +16,7 @@ import {
 } from "@event-factory/engine"
 import { Result } from "effect"
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react"
+import type { BoardActions, Ghost } from "./board"
 import { createFx, type FxStore } from "./fx"
 import { samePoint, turn, type Facing, type Point } from "./geometry"
 import { parOf, recordRun, recordWin, useBestRuns } from "./progress"
@@ -29,6 +31,8 @@ export type ToolId = KindId | "belt" | typeof eraser
 export interface Tool {
   readonly id: ToolId
   readonly facing: Facing
+  /** A belt drags a run, the eraser removes along the drag, and a building places once. */
+  readonly drag: "run" | "paint" | null
 }
 
 /** How a palette entry or a ghost looks, from the pack's kind. Null for the belt. */
@@ -70,17 +74,6 @@ export interface Outcome {
   readonly endless: { readonly best: number | null; readonly bar: number } | null
 }
 
-/** What the board asks the level to do. */
-export interface BoardActions {
-  /** Applies the current tool at a cell. Returns whether anything changed. `quiet` suppresses the rejection toast and shake. */
-  use(at: Point, facing: Facing, quiet: boolean): boolean
-  rotate(at: Point, to: Facing): void
-  remove(at: Point): void
-  inspect(at: Point): void
-  /** A belt drag turned: the tool keeps facing the way the run is going. */
-  facingChanged(facing: Facing): void
-}
-
 /** What the inspector shows: an engine target, or the pack's belt doc (the belt has no KindId). */
 type Subject = { readonly kind: "target"; readonly target: InspectTarget } | { readonly kind: "belt" }
 
@@ -119,6 +112,7 @@ export interface LevelController {
   clear(): void
   loadSolution(): void
   readonly actions: BoardActions
+  ghostAt(frame: RenderFrame, at: Point): Ghost | null
   readonly fx: FxStore
   readonly dirty: RefObject<boolean>
   readonly hover: RefObject<Point | null>
@@ -149,7 +143,7 @@ function useSnapshot(session: Session): SessionSnapshot {
   return useSyncExternalStore(subscribe, get)
 }
 
-const lookOf = (pack: Pack, id: ToolId): Look | null => {
+export const lookOf = (pack: Pack, id: ToolId): Look | null => {
   const kind = id === "belt" || id === eraser ? undefined : pack.kinds.get(id)
   return kind ? { shape: shapeOf(kind), glyph: kind.glyph, color: kind.color, sides: outSides(kind) } : null
 }
@@ -157,8 +151,9 @@ const lookOf = (pack: Pack, id: ToolId): Look | null => {
 /**
  * Everything a level screen needs, with no markup: the session, the tool, the
  * selection, the clock, the outcome and the keyboard. A direction renders it.
+ * A `draft` level comes from the editor, and winning it is not progress.
  */
-export function useLevel(pack: Pack, scenario: Scenario, session: Session): LevelController {
+export function useLevel(pack: Pack, scenario: Scenario, session: Session, draft = false): LevelController {
   const snapshot = useSnapshot(session)
   const [tool, setTool] = useState<Tool | null>(null)
   const [subject, setSubject] = useState<Subject | null>(null)
@@ -249,7 +244,7 @@ export function useLevel(pack: Pack, scenario: Scenario, session: Session): Leve
     setTool((current) => {
       if (id === null || current?.id === id) return null
       play("pick")
-      return { id, facing: current?.facing ?? "east" }
+      return { id, facing: current?.facing ?? "east", drag: id === "belt" ? "run" : id === eraser ? "paint" : null }
     })
     if (id !== null && id !== eraser) setSubject(id === "belt" ? { kind: "belt" } : { kind: "target", target: { kind: "kind", id } })
     setSelected(null)
@@ -360,10 +355,10 @@ export function useLevel(pack: Pack, scenario: Scenario, session: Session): Leve
     fx.finish(won, performance.now())
     dirty.current = true
     play(won ? "won" : "lost")
-    if (assisted) return
+    if (assisted || draft) return
     if (won) setNewBest(recordWin(pack, scenario, finished.at))
     else if (endless) setNewBest(recordRun(pack, scenario, finished.at))
-  }, [finished, fx, assisted, pack, scenario, endless])
+  }, [finished, fx, assisted, draft, pack, scenario, endless])
 
   // Switching to the endless run or back restarts the session at tick 0.
   const mode = useRef(endless)
@@ -376,8 +371,8 @@ export function useLevel(pack: Pack, scenario: Scenario, session: Session): Leve
   // An endless run that reaches the level's maxTicks with every goal met has won the level, as a normal run would.
   const { passedAt } = snapshot
   useEffect(() => {
-    if (passedAt !== null && !assisted) recordWin(pack, scenario, passedAt)
-  }, [passedAt, assisted, pack, scenario])
+    if (passedAt !== null && !assisted && !draft) recordWin(pack, scenario, passedAt)
+  }, [passedAt, assisted, draft, pack, scenario])
 
   const goalsMet = snapshot.goals.filter((g) => g.met).length
   const metBefore = useRef(0)
@@ -447,6 +442,20 @@ export function useLevel(pack: Pack, scenario: Scenario, session: Session): Leve
     clear,
     loadSolution,
     actions,
+    ghostAt: (frame, at) => {
+      if (!tool || outcome) return null
+      const belt = frame.belts.find((b) => samePoint(b.at, at))
+      const building = frame.buildings.find((b) => samePoint(b.at, at))
+      const wall = frame.terrain[at.y * frame.width + at.x] === "wall"
+      const free = !wall && !building
+      if (tool.id === eraser) return { at, facing: tool.facing, ok: (belt !== undefined && !belt.locked) || (building !== undefined && !building.locked), what: { kind: "erase" } }
+      // The same rules the level applies: a locked belt cannot be re-aimed, and a building replaces only an empty belt of the player's.
+      if (tool.id === "belt") return { at, facing: tool.facing, ok: free && (belt === undefined || !belt.locked || belt.facing === tool.facing), what: { kind: "belt" } }
+      const replaceable = belt === undefined || (!belt.locked && !frame.parcels.some((p) => samePoint(p.at, at)))
+      const inStock = palette.find((p) => p.id === tool.id)?.remaining !== 0
+      const look = lookOf(pack, tool.id)
+      return look && { at, facing: tool.facing, ok: free && replaceable && inStock, what: { kind: "building", look } }
+    },
     fx,
     dirty,
     hover,

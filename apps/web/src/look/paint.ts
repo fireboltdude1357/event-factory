@@ -74,6 +74,8 @@ export function paintIcon(ctx: CanvasRenderingContext2D, size: number, what: Ico
     ctx.restore()
     stroke(ctx, ink, size * 0.2, x)
     stroke(ctx, bad, size * 0.11, x)
+  } else if (what === "wall") {
+    woodBlock(ctx, size * 0.8)
   } else {
     const c = size * 0.86
     tab(ctx, c, "east", toyColor(what), true)
