@@ -24,7 +24,7 @@ vr=.agents/skills/verify/scripts/verify-run
 run_id="$($vr new game --lock)"
 ```
 
-Runs are exclusive per worktree because they share `node_modules/.vite`. If the lock is held, `new --lock` creates nothing and names the holder. Wait or use another worktree. `--steal-stale` takes the lock only from a holder with no live process that has been idle for over 15 minutes. Never clean up a run you did not create.
+Runs are exclusive per worktree because they share Vite's dependency caches in `apps/web/node_modules`. The two servers below use separate ones, `.vite-solo` with `EVENT_FACTORY_PACK` and `.vite` without it. If the lock is held, `new --lock` creates nothing and names the holder. Wait or use another worktree. `--steal-stale` takes the lock only from a holder with no live process that has been idle for over 15 minutes. Never clean up a run you did not create.
 
 ## Launch
 
@@ -61,6 +61,8 @@ node .agents/skills/verify/scripts/drive.mjs \
 node .agents/skills/verify/scripts/drive.mjs \
   --url http://localhost:<shelf port>/ --out .verify/runs/$run_id/artifacts/shelf --flow shelf
 ```
+
+`shots.mjs` waits for a level list at `--url`, so point it at the `web` server, or at a shelf URL that names a pack such as `http://localhost:<shelf port>/#/order-processing`.
 
 `--flow all` runs every flow but `shelf`. Give the shelf drive its own `--out`, because each drive writes its own `results.json`. The `shelf` flow counts `packs/*/pack.ts` and opens two packs, so it needs at least two that load; [`shelf.md`](references/features/shelf.md) says how to prove it on a base with one.
 

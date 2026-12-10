@@ -473,6 +473,14 @@ async function shelfFlow() {
     await page.evaluate(() => document.fonts.ready)
     const listed = await cards.count()
     record(`shelf-${tag}-one-card-per-pack`, listed === onDisk, `${listed} cards, ${onDisk} packs/*/pack.ts on disk`)
+    if (viewport === desktop && (await openable.count()) > 0) {
+      // A modified click on a card is the browser's: the pack opens in a new tab and the shelf stays put.
+      const [tab] = await Promise.all([context.waitForEvent("page"), openable.first().getByRole("link").click({ modifiers: ["ControlOrMeta"] })])
+      await tab.waitForLoadState()
+      const stayed = (await hash()) === "" && (await cards.count()) === listed
+      record(`shelf-${tag}-modified-click-new-tab`, stayed && new URL(tab.url()).hash.length > 2, `new tab at ${new URL(tab.url()).hash}; shelf stayed: ${stayed}`)
+      await tab.close()
+    }
     const packs = []
     for (let i = 0; i < Math.min(2, await openable.count()); i++) {
       await press(openable.nth(i).getByRole("link"))
@@ -524,6 +532,15 @@ async function shelfFlow() {
       await page.waitForTimeout(1500)
       await shot(`shelf-${tag}-pack-${n + 1}-won`)
       record(`shelf-${tag}-pack-${n + 1}-level-wins`, routed && text.startsWith("Level complete"), `${pack.title} at ${at}: ${text}`)
+      if (n === 1) {
+        // Jumping straight to the first pack's level of the same id starts that level afresh, with nothing carried over from this win.
+        const scenario = at.slice(`#/${encodeURIComponent(pack.id)}/`.length)
+        await page.evaluate((h) => (window.location.hash = h), `#/${encodeURIComponent(first.id)}/${scenario}`)
+        await page.waitForTimeout(500)
+        const shared = await appears(page.locator("canvas[data-cell]"))
+        const fresh = shared && (await button(page, "Restart").first().isDisabled()) && (await page.getByRole("heading", { name: /^Level (complete|lost)/ }).count()) === 0
+        record(`shelf-${tag}-pack-switch-fresh-level`, !shared || fresh, shared ? `#/${first.id}/${scenario} opened fresh: ${fresh}` : `${first.title} has no level ${scenario}, so there is no jump to check`)
+      }
       if (n === 0) {
         await press(button(page, "Edit a copy"))
         await page.getByRole("tablist", { name: "Layer" }).waitFor()
