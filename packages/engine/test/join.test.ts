@@ -1,4 +1,4 @@
-import { Effect, Exit } from "effect";
+import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { createSim, loadPack, type Sim } from "../src/index.js";
 import { defineCatalog, definePack, type ScenarioDecl } from "../src/pack/authoring.js";
@@ -360,8 +360,8 @@ describe("loading a join", () => {
         { id: "l", title: "", brief: "", seed: 1, maxTicks: 10, map: ["MK"], legend: { M: { kind: "M", facing: "east" }, K: { kind: "K", facing: "east" } }, unlocked: ["belt"], goals: [{ deliver: 1 }], solution: nothing(["MK"]) },
       ],
     };
-    const exit = Effect.runSyncExit(Effect.flip(loadPack(decl)));
-    return Exit.isSuccess(exit) ? exit.value.issues.map((i) => `${i.path}: ${i.message}`) : [];
+    // A defect in the loader throws here instead of reading as a clean load.
+    return Effect.runSync(Effect.match(loadPack(decl), { onFailure: (e) => e.issues.map((i) => `${i.path}: ${i.message}`), onSuccess: () => [] }));
   };
   const at = "catalog.kinds.M.recipes[0]";
 
