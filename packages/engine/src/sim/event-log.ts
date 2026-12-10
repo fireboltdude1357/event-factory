@@ -76,10 +76,11 @@ export interface EventLog {
   /**
    * True when this event repeats work an earlier event with its key already
    * did: a retry, a second run of the same operation, or a root emitted
-   * twice. An event whose parent has its key continues that parent's
-   * operation, as an upcast does. It is a redo only when its parent was one,
-   * or when the parent was already continued once, as when a redelivered
-   * event is upcast a second time.
+   * twice. An event with an ancestor that has its key continues the nearest
+   * such ancestor's operation, as an upcast does, even through steps of other
+   * types. It is a redo only when that ancestor was one, or when the ancestor
+   * was already continued once, as when a redelivered event is upcast a
+   * second time.
    */
   redoes(id: EventId): boolean;
 }
@@ -88,7 +89,7 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
   const records: EventRecord[] = [];
   const children = new Map<EventId, EventId[]>();
   const byKey = new Map<IdempotencyKey, EventId[]>();
-  // Per event, whether it repeats earlier work. Events that already have a child with their own key.
+  // Per event, whether it repeats earlier work. Events that already have a descendant with their own key.
   const redo: boolean[] = [];
   const continued = new Set<EventId>();
 
@@ -108,6 +109,17 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
     return origin.kind === "root"
       ? IdempotencyKey(`${origin.sourceKind}#${origin.stream}.${origin.n}`)
       : IdempotencyKey(`${get(origin.by).idempotencyKey}/${origin.machineKind}.${origin.recipe}.${origin.emit}`);
+  };
+
+  // The nearest ancestor with the event's key. No event older than the first with a key can have it, so the walk stops there.
+  const sameKeyAncestor = (record: EventRecord): EventRecord | null => {
+    const first = byKey.get(record.idempotencyKey)?.[0] ?? record.id;
+    for (let at = record; at.origin.kind === "caused"; ) {
+      at = get(at.origin.by);
+      if (at.id < first) return null;
+      if (at.idempotencyKey === record.idempotencyKey) return at;
+    }
+    return null;
   };
 
   return {
@@ -131,10 +143,10 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
       records.push(record);
       if (origin.kind === "caused") push(children, origin.by, id);
       push(byKey, record.idempotencyKey, id);
-      const parent = origin.kind === "caused" ? get(origin.by) : null;
-      if (parent !== null && parent.idempotencyKey === record.idempotencyKey) {
-        redo[id] = (redo[parent.id] ?? false) || continued.has(parent.id);
-        continued.add(parent.id);
+      const ancestor = sameKeyAncestor(record);
+      if (ancestor !== null) {
+        redo[id] = (redo[ancestor.id] ?? false) || continued.has(ancestor.id);
+        continued.add(ancestor.id);
       } else redo[id] = byKey.get(record.idempotencyKey)?.[0] !== id;
       return record;
     },
