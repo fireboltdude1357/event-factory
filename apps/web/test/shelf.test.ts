@@ -15,6 +15,11 @@ describe("shelve", () => {
     expect(outcome([{ dir: "a", pack: { ...pack, id: "" } }, { dir: "b", pack }])).toEqual(["a: id pack id must not be empty, because the empty id names the shelf", `b: ${pack.id}`])
   })
 
+  it("lets a solo pack have the empty id, since there is no shelf", () => {
+    const [only] = shelve([{ dir: "a", pack: { ...pack, id: "" } }], true)
+    expect(only !== undefined && Result.isSuccess(only.loaded)).toBe(true)
+  })
+
   it("fails every later pack that repeats an id", () => {
     expect(outcome([{ dir: "a", pack }, { dir: "b", pack }, { dir: "c", pack }])).toEqual([
       `a: ${pack.id}`,

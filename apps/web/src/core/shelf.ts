@@ -10,16 +10,16 @@ export type Shelved = { readonly dir: string; readonly loaded: Result.Result<Pac
 const invalid = (path: string, message: string) => Result.fail(new PackInvalid({ issues: [{ path, message }] }))
 
 /**
- * Decodes each listed pack. Routes and progress key on the pack id, so the
- * empty id, which names the shelf itself, fails, and so does an id an earlier
- * directory took.
+ * Decodes each listed pack. On the shelf, routes and progress key on the pack
+ * id, so the empty id, which names the shelf itself, fails, and so does an id
+ * an earlier directory took. A solo pack has no shelf, so any id it has is fine.
  */
-export function shelve(listed: readonly Listed[]): readonly Shelved[] {
+export function shelve(listed: readonly Listed[], solo = false): readonly Shelved[] {
   const owners = new Map<string, string>()
   return listed.map((entry): Shelved => {
     const { dir } = entry
     const loaded = "importError" in entry ? invalid("pack.ts", entry.importError) : Effect.runSync(Effect.result(loadPack(entry.pack)))
-    if (Result.isFailure(loaded)) return { dir, loaded }
+    if (Result.isFailure(loaded) || solo) return { dir, loaded }
     const { id } = loaded.success
     if (id === "") return { dir, loaded: invalid("id", "pack id must not be empty, because the empty id names the shelf") }
     const owner = owners.get(id)

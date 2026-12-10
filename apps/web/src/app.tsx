@@ -10,7 +10,7 @@ import { LevelSelect } from "./look/select"
 import { IssueList, Shelf } from "./look/shelf"
 
 /** Every pack, each decoded once at startup on its own. */
-const shelf = shelve(listed)
+const shelf = shelve(listed, solo)
 /** Each pack as source, which the editor copies levels from and appends drafts to. Decodes whenever its pack loaded. */
 const sources = new Map(listed.map((entry) => [entry.dir, "pack" in entry ? Schema.decodeUnknownOption(PackDeclSchema)(entry.pack) : Option.none()]))
 
