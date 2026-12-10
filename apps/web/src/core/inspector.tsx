@@ -265,7 +265,7 @@ function EntityLink({ id, onInspect }: { readonly id: EntityId; readonly onInspe
   )
 }
 
-const alarming = new Set<Telemetry["tag"]>(["failed", "dropped", "duplicateApplied"])
+const alarming = new Set<Telemetry["tag"]>(["failed", "dropped", "duplicateApplied", "breakerOpened"])
 const warning = new Set<Telemetry["tag"]>(["retrying", "deadLettered", "duplicateIgnored", "outOfOrder", "keyOutOfOrder", "stalled", "expired"])
 
 function TelemetryLine({ t, pack, onInspect }: { readonly t: Telemetry; readonly pack: Pack; readonly onInspect: Inspect }) {
@@ -292,7 +292,11 @@ function TelemetryLine({ t, pack, onInspect }: { readonly t: Telemetry; readonly
         </>
       )
     case "retrying":
-      return (
+      return t.held ? (
+        <>
+          retry {t.attempt} resumed at {at} after its breaker held it
+        </>
+      ) : (
         <>
           retry {t.attempt} scheduled for t{t.at} at {at}
         </>
@@ -331,6 +335,10 @@ function TelemetryLine({ t, pack, onInspect }: { readonly t: Telemetry; readonly
       )
     case "expired":
       return <>waited out its window at {at} without a partner</>
+    case "breakerOpened":
+      return <>its failure opened the breaker at {at}</>
+    case "breakerClosed":
+      return <>got through as the probe and closed the breaker at {at}</>
     case "stalled":
       return <>{at} stalled</>
     case "unstalled":

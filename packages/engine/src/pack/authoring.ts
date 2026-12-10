@@ -244,6 +244,12 @@ export interface MachineDecl<Es extends EventDecls, P extends string> extends Ki
     readonly maxAttempts: number;
     readonly backoff?: { readonly fixed: number } | { readonly doubling: number };
     readonly exhausted: Disposal<P>;
+    /**
+     * A circuit breaker. After `opensAfter` fault failures in a row it opens:
+     * it refuses parcels and holds retries for `cooldown` ticks, then lets one
+     * probe through. `opensAfter` must be below `maxAttempts`. Schema failures never count.
+     */
+    readonly breaker?: { readonly opensAfter: number; readonly cooldown: number };
   };
 }
 
@@ -401,6 +407,8 @@ export type Fault<C> = {
     readonly chance?: number;
     /** "afterEffect" emits the outputs and then fails, so a retry duplicates them. */
     readonly timing: "beforeEffect" | "afterEffect";
+    /** An outage: only attempts that finish at a tick from `from` up to, not including, `until`. Omit for the whole level. */
+    readonly during?: { readonly from: number; readonly until: number };
   };
 }[keyof EventsOf<C> & string];
 

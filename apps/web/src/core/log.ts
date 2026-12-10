@@ -106,7 +106,9 @@ function describe(t: Telemetry, nameOf: (entity: EntityId) => string, ofEvent: (
             : `attempt ${t.attempt}, ${t.timing === "beforeEffect" ? "before its effect" : "after its effect ran"}`,
       }
     case "retrying":
-      return { tone: "warn", who: nameOf(t.entity), verb: "will retry", event: ofEvent(t.event), tail: `at tick ${t.at}` }
+      return t.held
+        ? { tone: "info", who: nameOf(t.entity), verb: "resumed", event: ofEvent(t.event), tail: "after its breaker held it" }
+        : { tone: "warn", who: nameOf(t.entity), verb: "will retry", event: ofEvent(t.event), tail: `at tick ${t.at}` }
     case "deadLettered":
       return { tone: "warn", who: nameOf(t.entity), verb: "parked", event: ofEvent(t.event), tail: "dead-lettered" }
     case "dropped":
@@ -123,6 +125,10 @@ function describe(t: Telemetry, nameOf: (entity: EntityId) => string, ofEvent: (
       return { tone: "info", who: nameOf(t.entity), verb: "matched", event: ofEvent(t.event), tail: "with its partner" }
     case "expired":
       return { tone: "warn", who: nameOf(t.entity), verb: "gave up on", event: ofEvent(t.event), tail: "its window ran out" }
+    case "breakerOpened":
+      return { tone: "bad", who: nameOf(t.entity), verb: "opened its breaker on", event: ofEvent(t.event), tail: "holding work for its cooldown" }
+    case "breakerClosed":
+      return { tone: "ok", who: nameOf(t.entity), verb: "closed its breaker on", event: ofEvent(t.event), tail: "the probe got through" }
     case "stalled":
       return { tone: "warn", who: nameOf(t.entity), verb: "stalled", event: null, tail: "nowhere to hand off" }
     case "unstalled":

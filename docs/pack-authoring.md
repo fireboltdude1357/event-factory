@@ -43,8 +43,10 @@ Every building is one of four archetypes. Everything else is configuration of on
 | Upcaster | A machine recipe that consumes the old version with `where: { version: 1 }` and produces the same event type, with `set` filling the new fields. |
 | Content-based router, filter | `machine` whose recipes have `ticks: 0` and only `forward` emits, picked by `where`. The inspector calls it "Router". |
 | Retry policy | `machine.failures`: `maxAttempts`, `backoff`, and `exhausted`. |
+| Circuit breaker (resilience4j, Polly, Hystrix, a webhook sender that pauses a failing endpoint) | `machine.failures.breaker`: `opensAfter` failures in a row and a `cooldown` in ticks. Declare a second kind without it for the naive version. See [Circuit breakers](#circuit-breakers). |
 | Reconciliation, matching a record from one stream with its partner from another | `machine` with a recipe that `consume`s one type and declares a `join` on the other, keyed by the shared id. Route `expired` to an exceptions sink. See [Joins](#joins). |
 | Timeouts, poison messages, crashes after a write | Scenario `faults`, not kinds. See [Faults](#faults). |
+| A downstream outage (a merchant endpoint or partner API down for a while) | A scenario fault with `during: { from, until }` on the machine that calls it. See [Faults](#faults). |
 
 A kind describes code. One kind behaves the same in every level. If your company has "PaymentService with retries" and "PaymentService without", declare two kinds.
 
@@ -145,6 +147,7 @@ PaymentService: {
 - `forward: "port"` passes the event on unchanged. `produce` creates a new event: `copy` takes fields from the consumed event, and `set` fixes the rest. Between them they must cover every field of the produced event.
 - `unmatched` handles an event no recipe matches. `"refuse"` leaves it at the head of the input belt, which blocks the line, as a strict consumer does. `"drop"` loses it. `{ route: "port" }` sends it out a port.
 - `failures.maxAttempts` counts the first try. `backoff` is `{ fixed: n }` or `{ doubling: n }` ticks (n, 2n, 4n...), and a worker stays busy while it waits. When attempts run out, `exhausted` drops the event or routes it to a port. If that port has nothing linked, the machine stalls.
+- `failures.breaker` adds a circuit breaker. See [Circuit breakers](#circuit-breakers).
 - `where` is plain data: `{ field, is }`, `{ field, oneOf }`, `{ field, above, below }` for numbers (at least one bound, both exclusive, and `above` less than `below`), `{ version }` with a whole version number, and `{ all }`, `{ any }`, `{ not }`.
 
 ### Joins
@@ -177,6 +180,24 @@ Reconciler: {
 - With several joiners behind one broker, both halves of a pair must reach the same joiner. A competing broker splits them, and the halves expire. Put a partitioned broker in front and give both event types the join field as `partitionKey`. That is co-partitioning. Without a `partitionKey`, each event is partitioned by its own idempotency key, and the halves still split.
 - A redelivered half arrives after its pair is done, waits, and expires. Put no publisher duplicates upstream of a join, or allow for the expired copies in the level's constraints.
 - The map draws waiting halves on a tray above the machine, with a bar for the window each has left. The `joined` and `expired` hint tags fire when halves pair and when one expires.
+
+### Circuit breakers
+
+`failures.breaker` stops a machine from calling a downstream that keeps failing.
+
+```ts
+failures: { maxAttempts: 4, backoff: { fixed: 2 }, exhausted: { route: "dlq" }, breaker: { opensAfter: 3, cooldown: 20 } },
+```
+
+- The breaker starts closed. After `opensAfter` failed attempts in a row it opens. A success resets the count.
+- An open breaker refuses every event at the input belt, which pushes back upstream. A join half still gets in, so its partner is never stuck behind the breaker, and the pair waits for the breaker to let it work. Retries whose wait is over stay held. Attempts that were already running finish, and their failures do not extend the cooldown.
+- After `cooldown` ticks it goes half-open and lets one probe through: the held retry in the lowest worker slot, or else the next event a recipe takes. While the probe runs, everything else waits. A probe that succeeds closes the breaker. A probe that fails uses up one of that event's attempts and opens the breaker again.
+- `opensAfter` must be below `maxAttempts`, so an event whose attempts fail in a row opens the breaker before it runs out. The loader rejects it otherwise. The count is the machine's, not the event's. With several workers, another event's success can reset it between one event's failures, so the event whose failure opens the breaker may have no attempt left. Another held retry, or the next event, is then the probe.
+- Only fault failures count. A [schema failure](#schema-versions) is bad data, not a downstream problem, so it never opens a breaker.
+- A join pair is one job, so it is one probe.
+- The map tags an open breaker "breaker open" with a timer for the cooldown left, and a half-open one "half-open". The `breakerOpened` and `breakerClosed` hint tags fire when it opens and closes. A held retry records `retrying` again when it resumes, at the tick it really resumed.
+
+A breaker turns an outage into a few dead letters instead of one per event, because the events that arrive while it is open wait on the belt instead of using up their attempts. Pair it with an [outage window](#faults) and `maxDeadLettered`, and declare a second kind without the breaker as the counterexample.
 
 ### sink
 
@@ -230,7 +251,13 @@ Faults describe the environment, not the code. Each fault names machine `kinds`,
 
 For each attempt, the first fault in list order whose roll hits applies. Put always-on faults first, so a poison event cannot get a lucky `afterEffect` success.
 
-Rolls hash the seed, the fault's index, the event's idempotency key, and the attempt number. They never depend on where buildings are. A player's layout gets exactly the luck the reference solution got, so a level that passes `pack:check` is fair for every correct layout. Changing `seed` changes the luck. A seed is an integer from 0 to 4294967295 (2^32 - 1), and every seed in that range rolls different luck.
+`during: { from, until }` makes a fault an outage. It applies only to attempts that finish at a tick from `from` up to, but not including, `until`. Both are whole ticks, and `from` must be less than `until`. Omit `chance` for a full outage.
+
+```ts
+faults: [{ kinds: ["WebhookSender"], timing: "beforeEffect", during: { from: 50, until: 200 } }],
+```
+
+Rolls hash the seed, the fault's index, the event's idempotency key, and the attempt number. They never depend on where buildings are or on the tick. Without `during`, a player's layout gets exactly the luck the reference solution got, so a level that passes `pack:check` is fair for every correct layout. With `during`, the window is the same for every layout, but which events fall inside it depends on when the layout gets them to the machine. A slower layout can push different events into the outage (ADR 0003). An outage level needs a counterexample for the layout that waits it out on a long belt, and a `maxLatency` constraint that makes that layout lose. Changing `seed` changes the luck. A seed is an integer from 0 to 4294967295 (2^32 - 1), and every seed in that range rolls different luck.
 
 ### Goals and constraints
 
@@ -248,7 +275,7 @@ A violated constraint loses the level at once. The level is won when every goal 
 
 ### Hints
 
-`{ when: { tick: 60 }, text }` fires at a tick. `{ when: { on: "stalled", kind: "PaymentService" }, text }` fires the first time that telemetry tag appears, optionally only for one kind. Tags: `emitted`, `accepted`, `produced`, `failed`, `retrying`, `deadLettered`, `dropped`, `delivered`, `duplicateApplied`, `duplicateIgnored`, `outOfOrder`, `keyOutOfOrder`, `joined`, `expired`, `stalled`, `unstalled`. The run's own records (`objectiveProgress`, `hint`, `finished`) are not hint tags, and the editor and loader reject them.
+`{ when: { tick: 60 }, text }` fires at a tick. `{ when: { on: "stalled", kind: "PaymentService" }, text }` fires the first time that telemetry tag appears, optionally only for one kind. Tags: `emitted`, `accepted`, `produced`, `failed`, `retrying`, `deadLettered`, `dropped`, `delivered`, `duplicateApplied`, `duplicateIgnored`, `outOfOrder`, `keyOutOfOrder`, `joined`, `expired`, `breakerOpened`, `breakerClosed`, `stalled`, `unstalled`. The run's own records (`objectiveProgress`, `hint`, `finished`) are not hint tags, and the editor and loader reject them.
 
 ## When a check fails
 
@@ -258,6 +285,7 @@ A violated constraint loses the level at once. The level is won when every goal 
 | Solution lost to `maxDeadLettered` or `noLoss` | Read the last telemetry. Raise `maxAttempts`, lower a fault `chance`, or change `seed`. Keep the level's lesson. |
 | Counterexample won | The level does not punish that mistake. Tighten a goal or add the constraint the mistake should break. |
 | A consumer dead-letters events with reason `schema` | The event's version lacks a field the recipe copies. Add an upcaster in front of the consumer, route the old version elsewhere with `where: { version }`, or stop copying the dropped field. |
+| Solution lost to `maxDeadLettered` during an outage | Lower `opensAfter` or raise `cooldown`, so fewer events use up their attempts while the downstream is down. |
 | Placement errors at load | The overlay places onto a cell the map already uses, uses a kind missing from `unlocked`, or exceeds `budget`. Unlocked map buildings count against `budget`. |
 
 Use `--json` when the last lines are not enough. Each run's `tailText` names the building as `Title@x,y` and the event by its key field.

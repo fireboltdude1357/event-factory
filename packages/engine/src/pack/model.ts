@@ -120,7 +120,23 @@ export interface MachineKind extends KindBase {
     readonly maxAttempts: number;
     readonly backoff: { readonly kind: "fixed" | "doubling"; readonly ticks: number };
     readonly exhausted: Disposal;
+    /** Stops calling a failing downstream. Null means the machine keeps trying every parcel. */
+    readonly breaker: Breaker | null;
   };
+}
+
+/**
+ * Opens after `opensAfter` fault failures in a row, refuses work for
+ * `cooldown` ticks, then lets one probe through. `opensAfter < maxAttempts`,
+ * so an event whose attempts fail in a row opens it with attempts to spare.
+ * The count is the machine's, not the event's: with several workers another
+ * event's success can reset it between one event's failures, so the failure
+ * that opens the breaker can be its event's last. Then another held retry, or
+ * the next event a recipe takes, is the probe.
+ */
+export interface Breaker {
+  readonly opensAfter: number;
+  readonly cooldown: number;
 }
 
 export interface SinkKind extends KindBase {
@@ -174,6 +190,12 @@ export interface Fault {
   readonly where: Predicate | null;
   readonly chance: number;
   readonly timing: "beforeEffect" | "afterEffect";
+  /**
+   * An outage: the fault applies only to attempts that finish at a tick `t`
+   * with `from <= t < until`. Null means always. The window is scheduled by
+   * tick, so which events fall inside it depends on the layout (ADR 0003).
+   */
+  readonly during: { readonly from: number; readonly until: number } | null;
 }
 
 export type Goal = { readonly deliver: number; readonly type: EventTypeId | "any"; readonly at: KindId | "anyExternal" };

@@ -5,6 +5,7 @@ import type { EntityId, EventId, EventTypeId, KindId } from "./ids.js";
 import type { BrokerKind, EventType, Kind, Point } from "./pack/model.js";
 import { broker, partitionOwners } from "./sim/archetypes/broker.js";
 import type { EntityState } from "./sim/archetypes/index.js";
+import type { BreakerState } from "./sim/archetypes/machine.js";
 import type { EventRecord } from "./sim/event-log.js";
 import { trace, type SimView, type Trace } from "./sim/sim.js";
 import { cellOf, sideDirection } from "./sim/world.js";
@@ -112,6 +113,15 @@ function kindFacts(kind: Kind): Fact[] {
         { kind: "count", label: "Workers", value: kind.workers },
         { kind: "count", label: "Max attempts", value: kind.failures.maxAttempts },
         { kind: "text", label: "When retries run out", value: kind.failures.exhausted.kind === "drop" ? "drops the event" : `sends it to ${kind.failures.exhausted.port.id}` },
+        ...(kind.failures.breaker === null
+          ? []
+          : [
+              {
+                kind: "text" as const,
+                label: "Circuit breaker",
+                value: `opens after ${kind.failures.breaker.opensAfter} failures in a row, then tries one probe every ${kind.failures.breaker.cooldown} ticks until one succeeds`,
+              },
+            ]),
       ];
     case "sink":
       return [
@@ -144,7 +154,7 @@ function ownershipFacts(sim: SimView, entity: EntityId, partitions: number): Fac
   });
 }
 
-function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
+function liveFacts(sim: SimView, entity: EntityId, kind: Kind, state: EntityState): Fact[] {
   const facts: Fact[] = [];
   if (sim.stalled.has(entity)) facts.push({ kind: "text", label: "Status", value: "stalled: cannot hand off" });
   switch (state.archetype) {
@@ -155,7 +165,8 @@ function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
       facts.push({ kind: "count", label: "Buffered", value: broker.holding(state.state).length });
       if (state.state.delivery === "partitioned") facts.push(...ownershipFacts(sim, entity, state.state.partitions));
       break;
-    case "machine":
+    case "machine": {
+      if (kind.archetype === "machine" && kind.failures.breaker !== null) facts.push(breakerFact(state.state.breaker, kind.failures.breaker.opensAfter));
       state.state.slots.forEach((slot, i) => {
         if (slot.phase === "idle") return;
         const worker = `Worker ${i + 1}`;
@@ -164,7 +175,10 @@ function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
         // A sending slot can still hold the inputs of the retry it goes to next.
         const held = slot.phase === "sending" ? slot.then : slot;
         if (held === null) return;
-        const label = slot.phase === "sending" ? `held for attempt ${held.attempt}` : `${slot.phase} (attempt ${held.attempt})`;
+        // "held" and "probing" name what the breaker does with the slot; the Breaker row says why.
+        const probing = state.state.breaker.state === "halfOpen" && state.state.breaker.probe === i && slot.phase === "working";
+        const phase = probing ? "probing" : slot.phase === "backoff" && slot.held ? "held" : slot.phase;
+        const label = slot.phase === "sending" ? `held for attempt ${held.attempt}` : `${phase} (attempt ${held.attempt})`;
         facts.push({ kind: "event", label: `${worker}: ${label}`, event: held.parcel.event });
         if (held.partner !== null) facts.push({ kind: "event", label: `${worker}: joined with`, event: held.partner.event });
       });
@@ -175,6 +189,7 @@ function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
       for (const half of state.state.window) facts.push({ kind: "event", label: `Waiting until t${half.expiresAt - 1}`, event: half.parcel.event });
       for (const half of state.state.outbox) facts.push({ kind: "event", label: "Expired, waiting to send", event: half.parcel.event });
       break;
+    }
     case "sink":
       if (state.state.current !== null) facts.push({ kind: "event", label: "Applying", event: state.state.current.event });
       facts.push({ kind: "count", label: "Keys seen", value: state.state.seen.size });
@@ -182,6 +197,17 @@ function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
       break;
   }
   return facts;
+}
+
+function breakerFact(breaker: BreakerState, opensAfter: number): Fact {
+  switch (breaker.state) {
+    case "closed":
+      return { kind: "text", label: "Breaker", value: `closed, ${breaker.failures} of ${opensAfter} failures in a row` };
+    case "open":
+      return { kind: "text", label: "Breaker", value: `open: refusing work until t${breaker.until}` };
+    case "halfOpen":
+      return { kind: "text", label: "Breaker", value: breaker.probe === null ? "half-open: the next job is its probe" : "half-open: one probe running, the rest wait" };
+  }
 }
 
 /** Every declared version with its diff from the one before, or nothing for an event with a single field set. */
@@ -244,7 +270,7 @@ export function inspect(sim: SimView, target: InspectTarget): Inspection | null 
       const kind = sim.pack.kinds.get(placed.build.id);
       const state = sim.entities.get(target.entity);
       if (kind === undefined || state === undefined) return null;
-      return { title: kind.title, doc: kind.doc, role: roleOf(kind), facts: [...liveFacts(sim, target.entity, state), ...kindFacts(kind)], trace: null };
+      return { title: kind.title, doc: kind.doc, role: roleOf(kind), facts: [...liveFacts(sim, target.entity, kind, state), ...kindFacts(kind)], trace: null };
     }
     case "cell": {
       const { x, y } = target.at;

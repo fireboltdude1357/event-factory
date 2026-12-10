@@ -12,7 +12,11 @@
 - **Pack.** One TypeScript file whose default export describes a company's events, kinds and levels. `loadPack` turns it into the resolved `Pack` the engine runs.
 - **Catalog.** The part of a pack that describes the system: the belt, the event types and the kinds.
 - **Scenario.** One level: a map, an unlocked palette, faults, goals, constraints, hints, a reference solution and counterexamples.
-- **Fault.** Scenario-level chaos on machine kinds: a failure before or after the effect, by chance or always. Rolls depend on the event's key, never on layout.
+- **Fault.** Scenario-level chaos on machine kinds: a failure before or after the effect, by chance or always. Rolls depend on the event's key, never on layout. An outage window adds a schedule by tick.
+- **Outage window.** A fault's `during: { from, until }`. The fault applies only to attempts that finish at a tick `t` with `from <= t < until`. Every layout sees the same window, but which events fall in it depends on the layout (ADR 0003).
+- **Circuit breaker.** A machine's `failures.breaker`. Closed, it counts fault failures in a row. Open, it refuses events other than join halves and holds retries and pairs for `cooldown` ticks. Half-open, it lets one probe through, and the probe's result closes or reopens it. Schema failures never count.
+- **Probe.** The one attempt a half-open breaker lets through: the held retry in the lowest worker slot, else the next pair or event the machine takes.
+- **Held retry.** A retry whose wait is over but that a breaker keeps waiting. It records `retrying` again, with `held: true`, when it resumes.
 - **Goal.** A count of first-time deliveries of an event type at an external sink.
 - **Constraint.** A monotone count that loses the level once crossed, such as `noLoss` or `maxDeadLettered`.
 - **Settled.** Every finite source has emitted its count and no parcel is left on a belt or in a building. A level is won only when settled with every goal met, or at `maxTicks` with every goal met.
