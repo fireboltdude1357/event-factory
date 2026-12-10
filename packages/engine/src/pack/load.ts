@@ -566,12 +566,15 @@ function resolveMachine(
     const where = r.where === undefined ? null : predicate(report, `${rp}.where`, r.where, consumed?.anyVersionFields ?? null, r.consume);
     return { index: i, consume: EventTypeId(r.consume), where, join, ticks: r.ticks, emit };
   });
-  // The first matching recipe takes an event. When an earlier recipe takes every event of one of a join's two types, that join never pairs.
+  // The first matching recipe takes an event, and a join takes every event of both its types.
+  // A join behind a recipe that takes every event of one of its types never pairs, and a recipe behind a join that takes its type never runs.
   for (const r of recipes) {
-    if (r.join === null) continue;
-    for (const type of [r.consume, r.join.type]) {
-      const first = recipes.slice(0, r.index).find((e) => e.join?.type === type || (e.consume === type && e.where === null));
-      if (first !== undefined) report(`${path}.recipes[${r.index}]`, `recipes[${first.index}] takes every ${type} first, so this join never gets one`);
+    for (const type of r.join === null ? [r.consume] : [r.consume, r.join.type]) {
+      const first = recipes
+        .slice(0, r.index)
+        .find((e) => (r.join !== null || e.join !== null) && (e.join?.type === type || (e.consume === type && e.where === null)));
+      if (first !== undefined)
+        report(`${path}.recipes[${r.index}]`, `recipes[${first.index}] takes every ${type} first, so this ${r.join === null ? "recipe never runs" : "join never gets one"}`);
     }
   }
 

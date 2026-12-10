@@ -439,6 +439,13 @@ describe("loading a join", () => {
       ]);
     });
 
+    it("rejects a recipe that consumes either of an earlier join's types", () => {
+      const plain = (consume: string) => ({ consume, where: { field: "paymentId", is: "p-1" }, ticks: 1, emit: [{ forward: "out" }] });
+      expect(issues({}, more, [plain("Settlement")])).toEqual([`${second}: recipes[0] takes every Settlement first, so this recipe never runs`]);
+      expect(issues({}, more, [plain("Capture")])).toEqual([`${second}: recipes[0] takes every Capture first, so this recipe never runs`]);
+      expect(issues({}, more, [plain("Refund")])).toEqual([]);
+    });
+
     it("loads joins over different types, and a join behind a recipe with a where", () => {
       expect(issues({}, more, [joining("Refund", "Chargeback")])).toEqual([]);
       const some = { consume: "Refund", where: { field: "settled", above: 1 }, ticks: 1, emit: [{ forward: "out" }] };
