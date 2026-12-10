@@ -74,11 +74,12 @@ export interface EventLog {
   /** Every event with this key, in creation order. */
   withKey(key: IdempotencyKey): readonly EventId[];
   /**
-   * True when an earlier event has this event's key and as many ancestors
-   * with that key: a retry, a second run of the same operation, or a root
-   * emitted twice. An upcaster's output keeps its input's key one ancestor
-   * deeper, so an upcast is not a duplicate, even when its input's key was
-   * emitted twice.
+   * True when this event repeats work an earlier event with its key already
+   * did: a retry, a second run of the same operation, or a root emitted
+   * twice. An event whose parent has its key continues that parent's
+   * operation, as an upcast does. It is a redo only when its parent was one,
+   * or when the parent was already continued once, as when a redelivered
+   * event is upcast a second time.
    */
   redoes(id: EventId): boolean;
 }
@@ -87,9 +88,9 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
   const records: EventRecord[] = [];
   const children = new Map<EventId, EventId[]>();
   const byKey = new Map<IdempotencyKey, EventId[]>();
-  // Per event, how many of its ancestors share its key. Per key, the first event at each such depth.
-  const sameKeyDepth: number[] = [];
-  const firstAtDepth = new Map<IdempotencyKey, EventId[]>();
+  // Per event, whether it repeats earlier work. Events that already have a child with their own key.
+  const redo: boolean[] = [];
+  const continued = new Set<EventId>();
 
   const get = (id: EventId): EventRecord => {
     const record = records[id];
@@ -107,16 +108,6 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
     return origin.kind === "root"
       ? IdempotencyKey(`${origin.sourceKind}#${origin.stream}.${origin.n}`)
       : IdempotencyKey(`${get(origin.by).idempotencyKey}/${origin.machineKind}.${origin.recipe}.${origin.emit}`);
-  };
-
-  // The nearest same-key ancestor already knows its own depth, so a chain of one key costs one step per event.
-  const depthOf = (record: EventRecord): number => {
-    const oldest = byKey.get(record.idempotencyKey)?.[0] ?? record.id;
-    for (let at = record; at.origin.kind === "caused" && at.id > oldest; ) {
-      at = get(at.origin.by);
-      if (at.idempotencyKey === record.idempotencyKey) return (sameKeyDepth[at.id] ?? 0) + 1;
-    }
-    return 0;
   };
 
   return {
@@ -140,20 +131,17 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
       records.push(record);
       if (origin.kind === "caused") push(children, origin.by, id);
       push(byKey, record.idempotencyKey, id);
-      const depth = depthOf(record);
-      sameKeyDepth[id] = depth;
-      const firsts = firstAtDepth.get(record.idempotencyKey) ?? [];
-      firsts[depth] ??= id;
-      firstAtDepth.set(record.idempotencyKey, firsts);
+      const parent = origin.kind === "caused" ? get(origin.by) : null;
+      if (parent !== null && parent.idempotencyKey === record.idempotencyKey) {
+        redo[id] = (redo[parent.id] ?? false) || continued.has(parent.id);
+        continued.add(parent.id);
+      } else redo[id] = byKey.get(record.idempotencyKey)?.[0] !== id;
       return record;
     },
     get,
     children: (id) => children.get(id) ?? [],
     withKey: (key) => byKey.get(key) ?? [],
-    redoes: (id) => {
-      const record = get(id);
-      return firstAtDepth.get(record.idempotencyKey)?.[sameKeyDepth[id] ?? 0] !== id;
-    },
+    redoes: (id) => redo[id] ?? false,
   };
 }
 
