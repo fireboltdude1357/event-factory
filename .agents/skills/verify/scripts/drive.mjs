@@ -1,11 +1,14 @@
 // Drives the running game through its real UI and writes screenshots,
 // recordings and results.json to --out. Exit 1 when any step fails.
 //
-//   node .agents/skills/verify/scripts/drive.mjs --url http://localhost:5391 --out .verify/runs/<id>/artifacts [--flow all|levels|build|retry|inspect|idle|phone]
+//   node .agents/skills/verify/scripts/drive.mjs --url http://localhost:5391 --out .verify/runs/<id>/artifacts [--flow all|levels|build|retry|inspect|idle|phone|editor] [--variant paint|text]
 //
-// browser.mjs says which browser it drives.
-import { mkdirSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+// browser.mjs says which browser it drives. Run it from the repo root: the
+// editor flow runs `pnpm pack:check` on the level it exports.
+import { spawnSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
 
 const { values: args } = parseArgs({
@@ -13,10 +16,11 @@ const { values: args } = parseArgs({
     url: { type: "string" },
     out: { type: "string" },
     flow: { type: "string", default: "all" },
+    variant: { type: "string", default: "paint" },
   },
 })
 if (!args.url || !args.out) throw new Error("--url and --out are required")
-const flows = { levels: levelsFlow, build: buildFlow, retry: retryFlow, inspect: inspectFlow, idle: idleFlow, phone: phoneFlow }
+const flows = { levels: levelsFlow, build: buildFlow, retry: retryFlow, inspect: inspectFlow, idle: idleFlow, phone: phoneFlow, editor: editorFlow }
 if (args.flow !== "all" && !Object.hasOwn(flows, args.flow))
   throw new Error(`unknown --flow ${args.flow}; expected all|${Object.keys(flows).join("|")}`)
 mkdirSync(args.out, { recursive: true })
@@ -298,6 +302,119 @@ async function phoneFlow() {
   record("phone-tap-build-wins", text.startsWith("Level complete"), text)
   record("phone-no-sideways-scroll", listFits && (await fits()), `level list fits: ${listFits}, level screen fits: ${await fits()}`)
   await context.close()
+}
+
+// The editor, at both viewports: copy the last example level, move the ledger
+// down a row, reroute the solution to it, prove it, play it and export it.
+// Then the export goes into a scratch copy of the pack, which must pass pack:check.
+async function editorFlow() {
+  for (const viewport of [desktop, phone]) {
+    const tag = viewport === phone ? "phone" : "desktop"
+    const touch = viewport === phone
+    const { context, page, shot } = await open(viewport, `editor-${tag}`)
+    let steps = 0
+    const act = async (fn) => {
+      steps++
+      await fn()
+    }
+    const press = (locator) => act(() => (touch ? locator.tap() : locator.click()))
+    const paintCell = async (x, y) => {
+      const p = await cellCenter(page, x, y)
+      await act(() => (touch ? page.touchscreen.tap(p.x, p.y) : page.mouse.click(p.x, p.y)))
+    }
+    const pickPiece = (title) => press(page.getByRole("group", { name: "Pieces" }).getByRole("button", { name: title, exact: true }))
+    const face = async (facing) => {
+      const rotate = page.getByRole("button", { name: /^Rotate, facing/ })
+      for (let i = 0; i < 4 && (await rotate.getAttribute("aria-label")) !== `Rotate, facing ${facing}`; i++) await press(rotate)
+    }
+
+    await openLevel(page, 3)
+    await press(button(page, "Edit a copy"))
+    await page.getByRole("radiogroup", { name: "Editor style" }).waitFor()
+    await press(page.getByRole("radio", { name: args.variant === "text" ? "Text" : "Paint" }))
+    await page.waitForTimeout(400)
+    await shot(`editor-${tag}-open`)
+    const opened = page.url().endsWith("#/edit/when-payments-fail")
+    record(`editor-${tag}-opens-from-level`, opened, `Edit a copy opened ${page.url()}`)
+
+    // The map: the ledger moves from (10, 1) to (10, 2).
+    await press(page.getByRole("tab", { name: "Map" }))
+    if (args.variant === "text") {
+      await act(() => page.getByLabel("Rows").fill(["............", ".S..........", "..........L.", "............"].join("\n")))
+    } else {
+      await pickPiece("Erase")
+      await paintCell(10, 1)
+      await pickPiece("General ledger")
+      await face("east")
+      await paintCell(10, 2)
+    }
+    await shot(`editor-${tag}-map`)
+
+    // The solution: the line turns down at column 9 and runs into the ledger.
+    await press(page.getByRole("tab", { name: "Solution" }))
+    if (args.variant === "text") {
+      await act(() => page.getByLabel("Rows").fill(["............", "..>>>P>>>v..", ".....v...>..", ".....D......"].join("\n")))
+    } else {
+      await pickPiece("Kafka partition")
+      await face("south")
+      await paintCell(9, 1)
+      await face("east")
+      await paintCell(9, 2)
+    }
+    await shot(`editor-${tag}-solution`)
+
+    // A reload keeps the draft.
+    await page.reload()
+    await page.getByRole("radiogroup", { name: "Editor style" }).waitFor()
+    await page.getByRole("tab", { name: "Export" }).click()
+    const kept = await page.getByLabel("Exported level").innerText()
+    record(`editor-${tag}-reload-keeps-draft`, kept.includes('"..........L."') && kept.includes('".....v...>.."'), "after a reload the export still has the moved ledger and the new solution row")
+
+    await press(button(page, "Check"))
+    const check = page.getByRole("region", { name: "Check" })
+    await check.waitFor()
+    const checkText = await check.innerText()
+    await shot(`editor-${tag}-check`)
+    const solutionWins = (await check.locator('[data-proof="Solution"]').innerText()).includes("Won at tick")
+    const counterLoses = (await check.locator('[data-proof="Counterexample 1"]').innerText()).includes("Lost at tick")
+    record(`editor-${tag}-check`, checkText.startsWith("Check passed") && solutionWins && counterLoses, checkText.replace(/\s+/g, " ").slice(0, 300))
+
+    await press(button(page, "▶ Play"))
+    await page.locator("canvas[data-cell]").waitFor()
+    await press(button(page, "Show solution"))
+    await press(button(page, "Play"))
+    await press(button(page, "8×"))
+    const played = await outcome(page)
+    await page.waitForTimeout(1500)
+    await shot(`editor-${tag}-played`)
+    record(`editor-${tag}-play-draft`, played.startsWith("Level complete"), played)
+    await press(button(page, "Back to editor").first())
+
+    await press(page.getByRole("tab", { name: "Export" }))
+    const exported = await page.getByLabel("Exported level").innerText()
+    await shot(`editor-${tag}-export`)
+    writeFileSync(join(args.out, `editor-${tag}-export.ts.txt`), exported)
+    const proof = proveExport(exported, tag)
+    record(`editor-${tag}-export-passes-pack-check`, proof.ok, proof.detail)
+    record(`editor-${tag}-steps`, true, `${args.variant}: ${steps} actions`)
+    await context.close()
+  }
+}
+
+/** Pastes an exported level into a scratch copy of the example pack outside packs/ and runs pack:check on it. */
+function proveExport(exported, tag) {
+  const repo = process.cwd()
+  const dir = mkdtempSync(join(tmpdir(), `ef-export-${tag}-`))
+  const pack = readFileSync(resolve(repo, "packs/order-processing/pack.ts"), "utf8")
+  const end = pack.lastIndexOf("\n  ],\n});")
+  if (end === -1) return { ok: false, detail: "could not find the end of scenarios in the example pack" }
+  writeFileSync(join(dir, "pack.ts"), `${pack.slice(0, end)}\n${exported}${pack.slice(end)}`)
+  // The pack imports @event-factory/engine/author, which resolves through the workspace's packs/node_modules.
+  symlinkSync(resolve(repo, "packs/node_modules"), join(dir, "node_modules"))
+  const run = spawnSync("pnpm", ["pack:check", dir], { cwd: repo, encoding: "utf8" })
+  writeFileSync(join(args.out, `editor-${tag}-pack-check.txt`), `${run.stdout}${run.stderr}\nexit ${run.status}\n`)
+  const line = run.stdout.split("\n").find((l) => l.includes("when-payments-fail-copy")) ?? "(no line for the exported level)"
+  return { ok: run.status === 0 && line.startsWith("✓"), detail: `pack:check ${dir} exited ${run.status}: ${line.trim()}` }
 }
 
 for (const [name, run] of Object.entries(flows)) {

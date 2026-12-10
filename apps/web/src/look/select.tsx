@@ -7,7 +7,7 @@ import { confettiColors } from "./draw"
 import { paint } from "./paint"
 
 /** The level list as a shelf of model kits: each level a boxed kit showing its starting board. */
-export function LevelSelect({ pack, onOpen }: { readonly pack: Pack; readonly onOpen: (scenarioId: string) => void }) {
+export function LevelSelect({ pack, onOpen, onEdit }: { readonly pack: Pack; readonly onOpen: (scenarioId: string) => void; readonly onEdit: () => void }) {
   const progress = useProgress(pack)
   const done = pack.scenarios.filter((s) => progress.has(s.id)).length
   const nextUp = pack.scenarios.find((s) => !progress.has(s.id))
@@ -31,6 +31,9 @@ export function LevelSelect({ pack, onOpen }: { readonly pack: Pack; readonly on
             <p className="font-display text-base font-semibold">
               {done} of {pack.scenarios.length} levels complete
             </p>
+            <button type="button" onClick={onEdit} className="toy-key ml-auto bg-raised px-3 py-1.5 font-display text-sm font-semibold" style={{ borderRadius: 999 }}>
+              ✎ Level editor
+            </button>
           </div>
         </header>
 

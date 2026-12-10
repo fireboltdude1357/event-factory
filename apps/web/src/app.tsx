@@ -1,13 +1,15 @@
-import { loadPack, type Pack, type PackInvalid, type Scenario, type Session } from "@event-factory/engine"
-import { Effect, Result } from "effect"
+import { loadPack, PackDeclSchema, type PackInvalid } from "@event-factory/engine"
+import { Effect, Option, Result, Schema } from "effect"
 import { useSyncExternalStore } from "react"
 import packSource from "virtual:pack"
-import { useLevel, useSession } from "./core/level"
-import { LevelScreen as LevelLook } from "./look/level"
+import { Editor } from "./look/editor"
+import { PlayLevel } from "./look/level"
 import { LevelSelect } from "./look/select"
 
 /** Decoded once at startup. A broken pack renders its issue list instead of the game. */
 const loaded = Effect.runSync(Effect.result(loadPack(packSource)))
+/** The same pack as source, which the editor copies levels from and appends drafts to. Decodes whenever `loaded` succeeded. */
+const source = Schema.decodeUnknownOption(PackDeclSchema)(packSource)
 
 const subscribeHash = (onChange: () => void) => {
   window.addEventListener("hashchange", onChange)
@@ -26,22 +28,25 @@ const open = (scenarioId: string) => {
   window.location.hash = scenarioId === "" ? "" : `/${encodeURIComponent(scenarioId)}`
 }
 
+/** `#/edit` starts a new level and `#/edit/<scenarioId>` a copy of that level. The editor route wins over a level called `edit`. */
+const edit = (scenarioId: string | null) => {
+  window.location.hash = scenarioId === null ? "/edit" : `/edit/${encodeURIComponent(scenarioId)}`
+}
+
 export function App() {
   const route = useSyncExternalStore(subscribeHash, readHash)
   if (Result.isFailure(loaded)) return <PackIssues error={loaded.failure} />
   const pack = loaded.success
+  if ((route === "edit" || route.startsWith("edit/")) && Option.isSome(source)) {
+    const from = route === "edit" ? null : route.slice("edit/".length)
+    return <Editor key={route} source={source.value} pack={pack} from={from} onExit={() => open(from ?? "")} />
+  }
   const scenario = pack.scenarios.find((s) => s.id === route)
-  return scenario ? <Level key={scenario.id} pack={pack} scenario={scenario} /> : <LevelSelect pack={pack} onOpen={open} />
-}
-
-function Level({ pack, scenario }: { readonly pack: Pack; readonly scenario: Scenario }) {
-  const session = useSession(pack, scenario)
-  return session ? <Playing pack={pack} scenario={scenario} session={session} /> : null
-}
-
-function Playing({ pack, scenario, session }: { readonly pack: Pack; readonly scenario: Scenario; readonly session: Session }) {
-  const level = useLevel(pack, scenario, session)
-  return <LevelLook level={level} onExit={() => open("")} onOpen={open} />
+  return scenario ? (
+    <PlayLevel key={scenario.id} pack={pack} scenario={scenario} exitTo="levels" onExit={() => open("")} onOpen={open} onEdit={() => edit(scenario.id)} />
+  ) : (
+    <LevelSelect pack={pack} onOpen={open} onEdit={() => edit(null)} />
+  )
 }
 
 function PackIssues({ error }: { readonly error: PackInvalid }) {

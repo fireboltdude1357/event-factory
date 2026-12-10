@@ -1,9 +1,9 @@
-import type { EventId, GoalProgress } from "@event-factory/engine"
+import type { EventId, GoalProgress, Pack, Scenario } from "@event-factory/engine"
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react"
 import { Board, type Insets } from "../core/board"
 import { Icon } from "../core/icon"
 import { Inspector } from "../core/inspector"
-import { eraser, speeds, type LevelController, type Outcome } from "../core/level"
+import { eraser, speeds, useLevel, useSession, type LevelController, type Outcome } from "../core/level"
 import { useEventLog, type LogLine } from "../core/log"
 import { Markdown } from "../core/markdown"
 import { setMuted, useMuted } from "../core/sound"
@@ -12,7 +12,7 @@ import { paint, paintIcon } from "./paint"
 
 const key = "toy-key font-display font-semibold"
 
-function useWide(): boolean {
+export function useWide(): boolean {
   const query = "(min-width: 1024px)"
   const [wide, setWide] = useState(() => window.matchMedia(query).matches)
   useEffect(() => {
@@ -26,13 +26,56 @@ function useWide(): boolean {
 
 const boardInsets: Insets = { top: 14, right: 14, bottom: 16, left: 14 }
 
+/** Where the back button goes: the level list, or the editor a draft level was opened from. */
+export type ExitTo = "levels" | "editor"
+
+/**
+ * A playable level. A `draft` level comes from the editor: its back button
+ * returns there, and winning it is not progress.
+ */
+export function PlayLevel({
+  pack,
+  scenario,
+  exitTo,
+  onExit,
+  onOpen,
+  onEdit,
+}: {
+  readonly pack: Pack
+  readonly scenario: Scenario
+  readonly exitTo: ExitTo
+  readonly onExit: () => void
+  readonly onOpen: (scenarioId: string) => void
+  readonly onEdit?: (() => void) | undefined
+}) {
+  const session = useSession(pack, scenario)
+  return session ? <Playing pack={pack} scenario={scenario} session={session} exitTo={exitTo} onExit={onExit} onOpen={onOpen} onEdit={onEdit} /> : null
+}
+
+function Playing(props: Parameters<typeof PlayLevel>[0] & { readonly session: NonNullable<ReturnType<typeof useSession>> }) {
+  const level = useLevel(props.pack, props.scenario, props.session, props.exitTo === "editor")
+  return <LevelScreen level={level} exitTo={props.exitTo} onExit={props.onExit} onOpen={props.onOpen} onEdit={props.onEdit} />
+}
+
 /**
  * The toy-line level screen: a workbench. The map is a framed board, the parts
  * sit in a tray below it beside the control console, and a clipboard holds the
  * work order: goals as a checklist, the rules, the incidents and the spec sheet
  * for whatever is selected. A finished level stamps the work order.
  */
-export function LevelScreen({ level, onExit, onOpen }: { readonly level: LevelController; readonly onExit: () => void; readonly onOpen: (scenarioId: string) => void }) {
+function LevelScreen({
+  level,
+  exitTo,
+  onExit,
+  onOpen,
+  onEdit,
+}: {
+  readonly level: LevelController
+  readonly exitTo: ExitTo
+  readonly onExit: () => void
+  readonly onOpen: (scenarioId: string) => void
+  readonly onEdit: (() => void) | undefined
+}) {
   const wide = useWide()
   const muted = useMuted()
   const { scenario } = level
@@ -44,15 +87,21 @@ export function LevelScreen({ level, onExit, onOpen }: { readonly level: LevelCo
       onMouseDown={(e) => e.target instanceof Element && e.target.closest("button, a") && e.preventDefault()}
     >
       <header className="flex shrink-0 items-center gap-2 px-2 pb-1 pt-2 sm:gap-3 sm:px-3">
-        <button type="button" onClick={onExit} aria-label="Back to levels" className={`${key} flex h-10 shrink-0 items-center gap-1 bg-panel px-3 text-ink`}>
+        <button type="button" onClick={onExit} aria-label={`Back to ${exitTo}`} className={`${key} flex h-10 shrink-0 items-center gap-1 bg-panel px-3 text-ink`}>
           <span aria-hidden="true" className="text-xl leading-none">‹</span>
-          <span className="hidden text-sm sm:inline">Levels</span>
+          <span className="hidden text-sm sm:inline">{exitTo === "levels" ? "Levels" : "Editor"}</span>
         </button>
         <div className="toy-tape min-w-0 -rotate-1 px-3 py-1">
           <p className="font-mono text-[0.7rem] font-bold uppercase leading-none tracking-widest text-dim">Level {String(level.number).padStart(2, "0")}</p>
           <h1 className="truncate font-display text-lg font-semibold leading-tight sm:text-xl">{scenario.title}</h1>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
+          {onEdit && (
+            <button type="button" onClick={onEdit} aria-label="Edit a copy" title="Edit a copy of this level" className={`${key} flex h-10 items-center gap-1 bg-panel px-3 text-sm text-ink`}>
+              <span aria-hidden="true">✎</span>
+              <span className="hidden sm:inline">Edit</span>
+            </button>
+          )}
           <div className="toy-plastic flex items-baseline gap-1.5 bg-ink px-2.5 py-1 text-panel" style={{ borderRadius: 12 }}>
             <span className="font-display text-[0.6rem] font-semibold uppercase tracking-widest text-[#ffd60a]">tick</span>
             <span ref={level.tickLabel as RefObject<HTMLSpanElement>} className="inline-block min-w-[3ch] text-right font-mono text-lg font-bold leading-none">
@@ -95,7 +144,7 @@ export function LevelScreen({ level, onExit, onOpen }: { readonly level: LevelCo
           )}
         </div>
 
-        <WorkOrder level={level} onExit={onExit} onOpen={onOpen} wide={wide} />
+        <WorkOrder level={level} exitTo={exitTo} onExit={onExit} onOpen={onOpen} wide={wide} />
       </div>
     </div>
   )
@@ -184,7 +233,19 @@ function Console({ level }: { readonly level: LevelController }) {
 }
 
 /** The clipboard. Its paper is the one section the inspector lives in. */
-function WorkOrder({ level, onExit, onOpen, wide }: { readonly level: LevelController; readonly onExit: () => void; readonly onOpen: (scenarioId: string) => void; readonly wide: boolean }) {
+function WorkOrder({
+  level,
+  exitTo,
+  onExit,
+  onOpen,
+  wide,
+}: {
+  readonly level: LevelController
+  readonly exitTo: ExitTo
+  readonly onExit: () => void
+  readonly onOpen: (scenarioId: string) => void
+  readonly wide: boolean
+}) {
   const [page, setPage] = useState<Page>("notes")
   const log = useEventLog(level)
   const paper = useRef<HTMLElement>(null)
@@ -211,7 +272,7 @@ function WorkOrder({ level, onExit, onOpen, wide }: { readonly level: LevelContr
           <p className="font-mono text-sm font-bold">No. {String(level.number).padStart(2, "0")}</p>
         </div>
 
-        {outcome && <Result level={level} outcome={outcome} onExit={onExit} onOpen={onOpen} />}
+        {outcome && <Result level={level} outcome={outcome} exitTo={exitTo} onExit={onExit} onOpen={onOpen} />}
 
         <h2 className="mt-3 font-display text-xs font-semibold uppercase tracking-[0.18em] text-dim">To ship</h2>
         <ul className="mt-1.5 space-y-2">
@@ -428,7 +489,19 @@ function Block({ title, children }: { readonly title: string; readonly children:
 }
 
 /** The result on the work order: a rubber stamp, the time against the reference, and what to do next. */
-function Result({ level, outcome, onExit, onOpen }: { readonly level: LevelController; readonly outcome: Outcome; readonly onExit: () => void; readonly onOpen: (scenarioId: string) => void }) {
+function Result({
+  level,
+  outcome,
+  exitTo,
+  onExit,
+  onOpen,
+}: {
+  readonly level: LevelController
+  readonly outcome: Outcome
+  readonly exitTo: ExitTo
+  readonly onExit: () => void
+  readonly onOpen: (scenarioId: string) => void
+}) {
   const primary = `${key} px-4 py-2 text-base text-white ${outcome.won ? "bg-[#2ec36b]" : "bg-[#ff5d5d]"}`
   const secondary = `${key} bg-panel px-3 py-1.5 text-sm text-ink`
   const hint = level.snapshot.hints.at(-1)
@@ -499,7 +572,7 @@ function Result({ level, outcome, onExit, onOpen }: { readonly level: LevelContr
           </button>
         )}
         <button type="button" className={secondary} onClick={onExit}>
-          All levels
+          {exitTo === "levels" ? "All levels" : "Back to editor"}
         </button>
       </div>
     </div>
