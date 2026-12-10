@@ -553,9 +553,9 @@ export default definePack({
       id: "new-column-old-rows",
       title: "A column comes, a column goes",
       brief:
-        "A migration added `currency` to `accounts` and dropped `branch`. The connector is still publishing changes from before the migration (version 1) alongside new ones (version 2). Get every change onto a statement without dead-lettering any of them.",
+        "A migration added `currency` to `accounts` and dropped `branch`. The connector is still publishing changes from before the migration (version 1) alongside new ones (version 2). Every change must reach the statement store as a line in the current layout, with `currency`, and the DLQ must stay empty.",
       debrief:
-        "Adding a column broke no one who did not read it. Dropping `branch` broke the writer that copied it. The upcaster turned old changes into the new shape, with the same default the migration gave old rows, so one writer reads both versions.",
+        "Adding a column broke no one who did not read it. Dropping `branch` broke the writer that copied it. The upcaster turned old changes into the new shape, with the same default the migration gave old rows, so one writer reads both versions. Keeping the old writer for old changes would have printed them in a layout that no longer exists.",
       seed: 6,
       maxTicks: 400,
       map: [
@@ -567,7 +567,7 @@ export default definePack({
       legend: { C: { kind: "MigratedAccountsConnector", facing: "east" }, S: { kind: "StatementStore", facing: "east" } },
       unlocked: ["belt", "LegacyStatementWriter", "StatementWriter", "AccountUpcaster", "DeadLetterQueue"],
       budget: { LegacyStatementWriter: 1, StatementWriter: 1, AccountUpcaster: 1 },
-      goals: [{ deliver: 16, at: "StatementStore" }],
+      goals: [{ deliver: 16, type: "Statement", at: "StatementStore" }],
       constraints: [{ kind: "noLoss" }, { kind: "maxDeadLettered", n: 0 }],
       hints: [
         { when: { on: "failed" }, text: "Click the failed change: it names the field the writer copies and the change's version lacks. Open the event type to compare versions." },
@@ -602,6 +602,26 @@ export default definePack({
             "......D.....",
           ],
           legend: { W: { kind: "StatementWriter", facing: "east" }, D: { kind: "DeadLetterQueue", facing: "south" } },
+        },
+        {
+          why: "Keeping the old writer for version 1 changes puts lines in the old layout on statements, with the dropped `branch` and no `currency`. Only version 2 changes become current statement lines.",
+          map: [
+            "............",
+            "..>L>>>>>>..",
+            "...>W>>>>^..",
+            "............",
+          ],
+          legend: { L: { kind: "LegacyStatementWriter", facing: "east" }, W: { kind: "StatementWriter", facing: "east" } },
+        },
+        {
+          why: "Sending version 1 changes from the new writer's DLQ side to the old writer still prints them in the old layout. Only version 2 changes become current statement lines.",
+          map: [
+            "............",
+            "..>W>>>>>>..",
+            "...>L>>>>^..",
+            "............",
+          ],
+          legend: { W: { kind: "StatementWriter", facing: "east" }, L: { kind: "LegacyStatementWriter", facing: "east" } },
         },
       ],
     },
