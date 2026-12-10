@@ -169,16 +169,25 @@ function liveFacts(sim: SimView, entity: EntityId, kind: Kind, state: EntityStat
       if (kind.archetype === "machine" && kind.failures.breaker !== null) facts.push(breakerFact(state.state.breaker, kind.failures.breaker.opensAfter));
       state.state.slots.forEach((slot, i) => {
         if (slot.phase === "idle") return;
-        const parcel = slot.phase === "sending" ? (slot.outbox[0]?.parcel ?? slot.then?.parcel) : slot.parcel;
-        const attempt = slot.phase === "sending" ? "" : ` (attempt ${slot.attempt})`;
+        const worker = `Worker ${i + 1}`;
+        const sending = slot.phase === "sending" ? slot.outbox[0] : undefined;
+        if (sending !== undefined) facts.push({ kind: "event", label: `${worker}: sending`, event: sending.parcel.event });
+        // A sending slot can still hold the inputs of the retry it goes to next.
+        const held = slot.phase === "sending" ? slot.then : slot;
+        if (held === null) return;
         // "held" and "probing" name what the breaker does with the slot; the Breaker row says why.
         const probing = state.state.breaker.state === "halfOpen" && state.state.breaker.probe === i && slot.phase === "working";
         const phase = probing ? "probing" : slot.phase === "backoff" && slot.held ? "held" : slot.phase;
-        if (parcel !== undefined) facts.push({ kind: "event", label: `Worker ${i + 1}: ${phase}${attempt}`, event: parcel.event });
-        if (slot.phase !== "sending" && slot.partner !== null) facts.push({ kind: "event", label: `Worker ${i + 1}: joined with`, event: slot.partner.event });
+        const label = slot.phase === "sending" ? `held for attempt ${held.attempt}` : `${phase} (attempt ${held.attempt})`;
+        facts.push({ kind: "event", label: `${worker}: ${label}`, event: held.parcel.event });
+        if (held.partner !== null) facts.push({ kind: "event", label: `${worker}: joined with`, event: held.partner.event });
       });
-      for (const pair of state.state.paired) facts.push({ kind: "event", label: "Paired, waiting for a worker", event: pair.parcel.event });
+      for (const pair of state.state.paired) {
+        facts.push({ kind: "event", label: "Paired, waiting for a worker", event: pair.parcel.event });
+        facts.push({ kind: "event", label: "Paired with", event: pair.partner.event });
+      }
       for (const half of state.state.window) facts.push({ kind: "event", label: `Waiting until t${half.expiresAt - 1}`, event: half.parcel.event });
+      for (const half of state.state.outbox) facts.push({ kind: "event", label: "Expired, waiting to send", event: half.parcel.event });
       break;
     }
     case "sink":

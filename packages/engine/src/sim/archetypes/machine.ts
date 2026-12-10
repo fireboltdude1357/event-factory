@@ -202,7 +202,7 @@ export const machine: Behaviour<MachineKind, MachineState> = {
       // retries, mints nothing, and is not a fault a breaker counts (D9).
       const missing = missingField(recipe, event, joined);
       if (missing !== null) {
-        intents.push({ kind: "fail", parcel: slot.parcel, attempt: slot.attempt, cause: { reason: "schema", timing: "beforeEffect", field: missing } });
+        intents.push({ kind: "fail", parcel: slot.parcel, partner: slot.partner, attempt: slot.attempt, cause: { reason: "schema", timing: "beforeEffect", field: missing } });
         record(index, slot.parcel, "schema");
         return exhaust(parcels, []);
       }
@@ -213,37 +213,48 @@ export const machine: Behaviour<MachineKind, MachineState> = {
         return flush(outputs(kind, recipe, slot.parcel, event, joined, ctx, true), null);
       }
 
-      intents.push({ kind: "fail", parcel: slot.parcel, attempt: slot.attempt, cause: { reason: "fault", timing: fault.timing } });
+      intents.push({ kind: "fail", parcel: slot.parcel, partner: slot.partner, attempt: slot.attempt, cause: { reason: "fault", timing: fault.timing } });
       record(index, slot.parcel, "failed");
       // After the effect, the outputs already happened. The retry will make them
       // again: new event ids, same idempotency keys.
       const outbox = fault.timing === "afterEffect" ? outputs(kind, recipe, slot.parcel, event, joined, ctx, false) : [];
       if (slot.attempt < kind.failures.maxAttempts) {
         const resumeAt = Tick(ctx.tick + delay(kind, slot.attempt));
-        intents.push({ kind: "retry", parcel: slot.parcel, attempt: slot.attempt + 1, at: resumeAt, held: false });
+        intents.push({ kind: "retry", parcel: slot.parcel, partner: slot.partner, attempt: slot.attempt + 1, at: resumeAt, held: false });
         return flush(outbox, { phase: "backoff", parcel: slot.parcel, partner: slot.partner, recipe: slot.recipe, attempt: slot.attempt + 1, resumeAt, held: false });
       }
       return exhaust(parcels, outbox);
     };
 
     // Halves meet before windows close, so a partner that arrived on a window's last tick still pairs.
-    // Each half pairs with the oldest waiting half of the other type with the same join value.
-    const waiting: Waiting[] = [];
+    // Each half pairs with the oldest waiting half of the other type with the same join value,
+    // found through queues keyed by recipe and half, then by value, so a large window costs one pass.
+    const queues = new Map<string, Map<FieldValue, Waiting[]>>();
+    const queue = (recipe: number, half: Waiting["half"]) => {
+      const key = `${recipe}:${half}`;
+      const byValue = queues.get(key) ?? new Map<FieldValue, Waiting[]>();
+      queues.set(key, byValue);
+      return byValue;
+    };
+    const met = new Set<Waiting>();
     const paired: Pair[] = [...state.paired];
     for (const half of state.window) {
-      const mate = waiting.findIndex((w) => w.recipe === half.recipe && w.half !== half.half && w.on === half.on);
-      const other = waiting[mate];
+      const other = queue(half.recipe, half.half === "consume" ? "join" : "consume").get(half.on)?.shift();
       if (other === undefined) {
-        waiting.push(half);
+        const mine = queue(half.recipe, half.half);
+        const waiting = mine.get(half.on);
+        if (waiting === undefined) mine.set(half.on, [half]);
+        else waiting.push(half);
         continue;
       }
-      waiting.splice(mate, 1);
+      met.add(half).add(other);
       const [consumed, partner] = half.half === "consume" ? [half, other] : [other, half];
       paired.push({ parcel: consumed.parcel, partner: partner.parcel, recipe: half.recipe });
       intents.push({ kind: "joined", parcel: consumed.parcel, partner: partner.parcel });
     }
     const expired: Outgoing[] = [];
-    const window = waiting.filter((w) => {
+    const window = state.window.filter((w) => {
+      if (met.has(w)) return false;
       if (ctx.tick < w.expiresAt) return true;
       intents.push({ kind: "expired", parcel: w.parcel });
       const disposal = kind.recipes[w.recipe]?.join?.expired;
@@ -262,7 +273,7 @@ export const machine: Behaviour<MachineKind, MachineState> = {
     const worked = finished.map((slot, index): Slot => {
       if (slot.phase !== "backoff" || state.slots[index]?.phase !== "backoff" || ctx.tick < slot.resumeAt) return slot;
       if (!admits(index)) return slot.held ? slot : { ...slot, held: true };
-      if (slot.held) intents.push({ kind: "retry", parcel: slot.parcel, attempt: slot.attempt, at: ctx.tick, held: true });
+      if (slot.held) intents.push({ kind: "retry", parcel: slot.parcel, partner: slot.partner, attempt: slot.attempt, at: ctx.tick, held: true });
       const ticks = kind.recipes[slot.recipe]?.ticks ?? 0;
       return { phase: "working", parcel: slot.parcel, partner: slot.partner, recipe: slot.recipe, attempt: slot.attempt, doneAt: Tick(ctx.tick + ticks) };
     });
