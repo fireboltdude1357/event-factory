@@ -1,12 +1,14 @@
 // Drives the running game through its real UI and writes screenshots,
 // recordings and results.json to --out. Exit 1 when any step fails.
 //
-//   node .agents/skills/verify/scripts/drive.mjs --url http://localhost:5391 --out .verify/runs/<id>/artifacts [--flow all|levels|build|retry|inspect|idle|phone|editor]
+//   node .agents/skills/verify/scripts/drive.mjs --url http://localhost:5391 --out .verify/runs/<id>/artifacts [--flow all|levels|build|retry|inspect|idle|phone|editor|shelf]
 //
 // browser.mjs says which browser it drives. Run it from the repo root: the
-// editor flow runs `pnpm pack:check` on the level it exports.
+// editor flow runs `pnpm pack:check` on the level it exports, and the shelf
+// flow counts the packs in packs/. `all` runs every flow but shelf, against a
+// server started with EVENT_FACTORY_PACK. `shelf` needs a server without it.
 import { spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -19,7 +21,9 @@ const { values: args } = parseArgs({
   },
 })
 if (!args.url || !args.out) throw new Error("--url and --out are required")
-const flows = { levels: levelsFlow, build: buildFlow, retry: retryFlow, inspect: inspectFlow, idle: idleFlow, phone: phoneFlow, editor: editorFlow }
+const flows = { levels: levelsFlow, build: buildFlow, retry: retryFlow, inspect: inspectFlow, idle: idleFlow, phone: phoneFlow, editor: editorFlow, shelf: shelfFlow }
+// `all` means one pack's flows. The shelf needs a server with no EVENT_FACTORY_PACK, so it runs only when named.
+const inAll = (name) => name !== "shelf"
 if (args.flow !== "all" && !Object.hasOwn(flows, args.flow))
   throw new Error(`unknown --flow ${args.flow}; expected all|${Object.keys(flows).join("|")}`)
 mkdirSync(args.out, { recursive: true })
@@ -452,6 +456,85 @@ async function editorFlow() {
   }
 }
 
+// The shelf, at both viewports, on a server with no EVENT_FACTORY_PACK: one card
+// per packs/*/pack.ts, routes that carry the pack id and fall back, progress
+// kept per pack, and one level of each of two packs won with Show solution.
+async function shelfFlow() {
+  const onDisk = readdirSync("packs", { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync(join("packs", d.name, "pack.ts"))).length
+  for (const viewport of [desktop, phone]) {
+    const tag = viewport === phone ? "phone" : "desktop"
+    const { context, page, shot } = await open(viewport, `shelf-${tag}`)
+    const press = (locator) => (viewport === phone ? locator.tap() : locator.click())
+    const cards = page.locator("li[data-pack]")
+    const openable = cards.filter({ has: page.getByRole("link") })
+    const hash = () => page.evaluate(() => window.location.hash)
+    await page.goto(args.url)
+    await cards.first().waitFor()
+    await page.evaluate(() => document.fonts.ready)
+    const listed = await cards.count()
+    record(`shelf-${tag}-one-card-per-pack`, listed === onDisk, `${listed} cards, ${onDisk} packs/*/pack.ts on disk`)
+    const packs = []
+    for (let i = 0; i < Math.min(2, await openable.count()); i++) {
+      await press(openable.nth(i).getByRole("link"))
+      await levelLinks(page).first().waitFor()
+      packs.push({ id: decodeURIComponent((await hash()).slice(2)), title: await page.locator("h1").first().innerText(), levels: await levelLinks(page).count() })
+      if (i === 0) await shot(`shelf-${tag}-levels`)
+      await press(button(page, "Back to packs"))
+      await cards.first().waitFor()
+    }
+    record(`shelf-${tag}-two-packs-open`, packs.length === 2 && packs[0].id !== packs[1].id, packs.map((p) => `${p.title} at #/${p.id}, ${p.levels} levels`).join("; ") || "fewer than two packs load")
+    if (packs.length < 2) {
+      await context.close()
+      continue
+    }
+
+    // Progress is per pack: a win stored for the first pack shows on its card only.
+    const [first, second] = packs
+    await press(openable.first().getByRole("link"))
+    const scenario = await levelLinks(page).first().getAttribute("data-level")
+    await page.evaluate(({ id, scenario }) => localStorage.setItem(`event-factory:progress:${id}`, JSON.stringify({ [scenario]: { best: 99 } })), { id: first.id, scenario })
+    await page.goto(new URL("#/", args.url).href)
+    await page.reload()
+    await cards.first().waitFor()
+    const progress = [await openable.nth(0).innerText(), await openable.nth(1).innerText()].map((t) => t.match(/\d+ of \d+ complete/)?.[0] ?? "(none)")
+    await shot(`shelf-${tag}`)
+    record(`shelf-${tag}-progress-per-pack`, progress[0] === `1 of ${first.levels} complete` && progress[1] === `0 of ${second.levels} complete`, `cards say "${progress[0]}" and "${progress[1]}"`)
+    const fits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    record(`shelf-${tag}-no-sideways-scroll`, fits, `shelf fits the viewport: ${fits}`)
+
+    // A route naming no pack shows the shelf; one naming no level shows that pack's level list.
+    await page.goto(new URL("#/no-such-pack/no-such-level", args.url).href)
+    const fellBack = await appears(cards.first())
+    await page.goto(new URL(`#/${encodeURIComponent(second.id)}/no-such-level`, args.url).href)
+    const listFallback = (await appears(levelLinks(page).first())) && (await page.locator("h1").first().innerText()) === second.title
+    record(`shelf-${tag}-routes-fall-back`, fellBack && listFallback, `unknown pack showed the shelf: ${fellBack}; unknown level showed ${second.title}'s levels: ${listFallback}`)
+
+    for (const [n, pack] of packs.entries()) {
+      await page.goto(new URL("#/", args.url).href)
+      await press(openable.nth(n).getByRole("link"))
+      await press(levelLinks(page).first())
+      await page.locator("canvas[data-cell]").waitFor()
+      await page.evaluate(() => document.fonts.ready)
+      const at = await hash()
+      const routed = at.startsWith(`#/${encodeURIComponent(pack.id)}/`) && at.length > pack.id.length + 3
+      await press(button(page, "Show solution"))
+      await press(button(page, "Play"))
+      await press(button(page, "8×"))
+      const text = await outcome(page)
+      await page.waitForTimeout(1500)
+      await shot(`shelf-${tag}-pack-${n + 1}-won`)
+      record(`shelf-${tag}-pack-${n + 1}-level-wins`, routed && text.startsWith("Level complete"), `${pack.title} at ${at}: ${text}`)
+      if (n === 0) {
+        await press(button(page, "Edit a copy"))
+        await page.getByRole("tablist", { name: "Layer" }).waitFor()
+        const edit = await hash()
+        record(`shelf-${tag}-editor-under-pack`, edit.startsWith(`#/${encodeURIComponent(pack.id)}/:edit/`), `Edit a copy opened ${edit}`)
+      }
+    }
+    await context.close()
+  }
+}
+
 /** Pastes an exported level into a scratch copy of the example pack outside packs/ and runs pack:check on it. */
 function proveExport(exported, tag) {
   const repo = process.cwd()
@@ -469,7 +552,7 @@ function proveExport(exported, tag) {
 }
 
 for (const [name, run] of Object.entries(flows)) {
-  if (args.flow !== "all" && args.flow !== name) continue
+  if (args.flow === "all" ? !inAll(name) : args.flow !== name) continue
   try {
     await run()
   } catch (error) {

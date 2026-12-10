@@ -13,7 +13,7 @@ Verification-owned paths (the maintenance pass may edit these, never product cod
 
 - Backend: none. The game runs entirely in the browser from a local Vite dev server.
 - Auth: none.
-- Data: the pack named by `EVENT_FACTORY_PACK` (default `packs/order-processing`). Every run starts from the pack's own maps, so there is nothing to seed or reset.
+- Data: the packs in `packs/`. Every run starts from a pack's own maps, so there is nothing to seed or reset.
 
 ## Run ID and isolation
 
@@ -28,13 +28,14 @@ Runs are exclusive per worktree because they share `node_modules/.vite`. If the 
 
 ## Launch
 
-Helper-launched. Start the dev server through the helper. It prints a JSON line with the port.
+Helper-launched. Start the dev servers through the helper. Each prints a JSON line with its port.
+
+The drive needs two servers. `web` sets `EVENT_FACTORY_PACK`, which opens that one pack with no shelf and keeps the routes the pack flows expect (`#/<scenarioId>`). `shelf` sets nothing, so its root is the shelf of every pack in `packs/`. Pass `EVENT_FACTORY_PACK=packs/<name>` to `web` to verify another pack. The path is relative to the repo root.
 
 ```sh
-$vr spawn "$run_id" --name web --cwd apps/web --ready-url 'http://localhost:{port}/' -- npx vite --port '{port}' --strictPort
+$vr spawn "$run_id" --name web --cwd apps/web --env EVENT_FACTORY_PACK=packs/order-processing --ready-url 'http://localhost:{port}/' -- npx vite --port '{port}' --strictPort
+$vr spawn "$run_id" --name shelf --cwd apps/web --ready-url 'http://localhost:{port}/' -- npx vite --port '{port}' --strictPort
 ```
-
-To verify another pack, add `--env EVENT_FACTORY_PACK=packs/<name>`. The path is relative to the repo root.
 
 Prove the pack itself first. A level that fails here fails in the browser too:
 
@@ -56,8 +57,12 @@ It passes when the dev server is alive with its recorded start time and is the o
 
 ```sh
 node .agents/skills/verify/scripts/drive.mjs \
-  --url http://localhost:<port>/ --out .verify/runs/$run_id/artifacts [--flow all|levels|build|retry|inspect|idle|phone|editor]
+  --url http://localhost:<web port>/ --out .verify/runs/$run_id/artifacts [--flow all|levels|build|retry|inspect|idle|phone|editor]
+node .agents/skills/verify/scripts/drive.mjs \
+  --url http://localhost:<shelf port>/ --out .verify/runs/$run_id/artifacts/shelf --flow shelf
 ```
+
+`--flow all` runs every flow but `shelf`. Give the shelf drive its own `--out`, because each drive writes its own `results.json`. The `shelf` flow counts `packs/*/pack.ts` and opens two packs, so it needs at least two that load; [`shelf.md`](references/features/shelf.md) says how to prove it on a base with one.
 
 `browser.mjs` launches `/usr/sbin/chromium` (`CHROME_PATH` names another) with `--use-gl=angle --use-angle=gl-egl --ignore-gpu-blocklist`, which put it on the GPU. Without them headless Chromium renders on SwiftShader, its CPU renderer. Extra Chrome flags go in `CHROME_ARGS`, split on spaces. To drive a Chrome you already run, set `WIN_CHROME_CDP` to its DevTools endpoint, and `--url` must load in that Chrome. The script prints one `pass` or `FAIL` line per step and exits 1 on any failure. The `build`, `retry`, `inspect`, `phone` and `editor` flows use the example pack's coordinates, and `editor` runs `pnpm pack:check` on the level it exports, so run the drive from the repo root. Choose `--flow levels` and `--flow idle` for any other pack. Each flow records its own video under `artifacts/video/<flow>/`. Convert one for a PR with `ffmpeg -i artifacts/video/build/*.webm -c:v libx264 -pix_fmt yuv420p artifacts/build.mp4`.
 

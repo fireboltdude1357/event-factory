@@ -23,11 +23,17 @@ The engine is a deterministic, headless factory simulation. A pack describes a c
 | `packages/engine/src/session.ts` | The browser seam: clock, snapshot, render frame, listeners, and `rewind`, which returns to tick 0 with the layout as it stands. |
 | `apps/web/src/core/` | The game with no look: the level controller (`level.ts`), the canvas host (`board.tsx`), belt joins and parcel paths (`geometry.ts`), timed effects (`fx.ts`), sound, progress and text. |
 | `apps/web/src/core/draft.ts`, `editor.ts`, `grid.ts`, `literal.ts`, `paint-board.ts` | The level editor with no look: a draft is one raw scenario in pack source format, validated by `loadPack`, proved by `checkScenario`, saved in `localStorage` and exported as a TypeScript literal. |
-| `apps/web/src/look/` | How the game looks: the canvas painter (`paint.ts` and the modules it draws with) and the level and level-list screens. It reads the core and draws. Replacing this folder restyles the game without touching a rule. |
+| `apps/web/src/look/` | How the game looks: the canvas painter (`paint.ts` and the modules it draws with) and the shelf, level-list and level screens. It reads the core and draws. Replacing this folder restyles the game without touching a rule. |
 | `packages/cli/src/` | `pack:check`: imports a pack, loads it, runs `checkScenario` on each level and formats the result. |
 | `packs/order-processing/pack.ts` | The example pack. |
 
 The package `exports` map exposes only `.` and `./author`, so engine internals cannot be imported from outside.
+
+## Packs in the web app
+
+The app imports packs only through `virtual:pack`, which the plugin in `apps/web/vite.config.ts` writes when the dev server starts. It lists every directory of `packs/` that has a `pack.ts`, in name order, as `{ dir, pack }` with the raw default export. `app.tsx` runs `loadPack` on each pack on its own, so a broken pack becomes a `Did not load` card on the shelf with its issues, and the rest still play. A pack whose id an earlier directory already uses fails the same way, because routes and progress key on the pack id.
+
+With no `EVENT_FACTORY_PACK`, the root is the shelf and every route starts with the pack id: `#/<packId>` is its level list, `#/<packId>/<scenarioId>` a level, and `#/<packId>/:edit/...` the editor. `core/route.ts` parses both forms. With `EVENT_FACTORY_PACK` set, the module holds that one pack (which may live outside the repo) and exports `solo = true`, so the app opens it with no shelf and routes carry no pack id. Progress and editor drafts are stored per pack id in `localStorage`.
 
 ## One tick
 
