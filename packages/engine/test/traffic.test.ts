@@ -1,6 +1,7 @@
 import { Effect, Exit, Result } from "effect";
 import { describe, expect, it } from "vitest";
 import { createSession, createSim, loadPack, runScenario, type PackIssue } from "../src/index.js";
+import { maxDuePerTick } from "../src/pack/model.js";
 import { defineCatalog, definePack, type ScenarioDecl } from "../src/pack/authoring.js";
 import { belt, finish, load, tagged } from "./helpers.js";
 
@@ -133,6 +134,11 @@ describe("traffic spikes", () => {
     perSpike.slice(1).forEach((n, k) => expect(n).toBeGreaterThan(perSpike[k] ?? Infinity));
     // More events than the spike has ticks: the extra ones are dropped at the storefront.
     expect(perSpike[5]).toBeGreaterThan(40 * 1.5);
+  });
+
+  it("comes due at most maxDuePerTick times a tick, however big the factor", () => {
+    const ticks = emittedTicks(level({ every: 100, length: 40, factor: 1e20, growth: 0 }, { maxTicks: 110 }));
+    expect(within(ticks, 108, 109)).toBe(maxDuePerTick);
   });
 
   it("replays identical telemetry from the same seed and layout", () => {

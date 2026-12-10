@@ -235,10 +235,16 @@ export function spikeAt(traffic: Traffic | null, tick: number): { readonly index
   return { index, factor: traffic.factor + index * traffic.growth };
 }
 
+/**
+ * The most times a stream can come due in one tick. Past one a tick the extra events drop or wait anyway, and the cap
+ * keeps a huge factor, or one that growth has raised over a long endless run, from minting without end in one tick.
+ */
+export const maxDuePerTick = 16;
+
 /** Ticks, possibly fractional, from an emission at `tick` to the stream's next one, for a stream that emits every `every` ticks. */
 export function emitInterval(traffic: Traffic | null, every: number, tick: number): number {
   const spike = spikeAt(traffic, tick);
-  return spike === null ? every : every / spike.factor;
+  return spike === null ? every : Math.max(every / spike.factor, 1 / maxDuePerTick);
 }
 
 export interface Scenario {
