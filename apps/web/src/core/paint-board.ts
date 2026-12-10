@@ -35,9 +35,8 @@ const keyOf = (piece: Piece) => (piece.kind === "building" ? piece.id : `#${piec
 const taken = "That cell is part of the map. Change it on the Map layer."
 
 /**
- * Turns the board's clicks into edits of one layer. The map layer takes any
- * piece. An overlay places only onto the map's empty floor, as the loader
- * requires, so the board refuses the rest with a toast.
+ * Turns the board's clicks into edits of one layer through `stroke`. A
+ * refused placement on an overlay shows a toast.
  */
 export function usePaintBoard(editor: EditorController, pack: Pack): PaintBoard | null {
   const { update, layer, preview } = editor
@@ -66,34 +65,26 @@ export function usePaintBoard(editor: EditorController, pack: Pack): PaintBoard 
   }, [pack, layer])
   const piece = pieces.find((p) => p.key === pickedKey) ?? pieces.find((p) => p.key === "#belt") ?? pieces[0]
 
-  /** Whether a layer may change the cell at `at`: an overlay only on the map's empty floor. */
-  const free = useCallback((draft: Draft, at: Point) => layer === "map" || cellAt(gridOf(draft), at).kind === "floor", [layer])
-
   const paint = useCallback(
     (at: Point, cell: (current: Cell) => Cell | null, quiet: boolean): boolean => {
       // Written inside the update, which runs synchronously.
-      const seen = { refused: false, erased: false }
-      const changed = update((draft) => {
-        const current = layerOf(draft, layer)
-        if (!current) return draft
-        if (!free(draft, at)) {
-          seen.refused = true
-          return draft
-        }
-        const grid = gridOf(current)
-        const next = cell(cellAt(grid, at))
-        seen.erased = next?.kind === "floor"
-        return next === null || sameCell(next, cellAt(grid, at)) ? draft : withGrid(draft, layer, setCell(grid, at, next))
+      const seen: { stroke: Stroke } = { stroke: { kind: "skipped" } }
+      update((draft) => {
+        const s = stroke(draft, layer, at, cell)
+        seen.stroke = s
+        return s.kind === "placed" || s.kind === "erased" ? s.draft : draft
       })
+      const s = seen.stroke
       dirty.current = true
-      if (changed) fx.add(seen.erased ? "removed" : "placed", at, "", performance.now())
-      else if (seen.refused && !quiet) {
+      if (s.kind === "placed" || s.kind === "erased") fx.add(s.kind === "erased" ? "removed" : "placed", at, "", performance.now())
+      else if (s.kind === "refused" && !quiet) {
         fx.add("rejected", at, "", performance.now())
         setToast({ text: taken, id: Date.now() })
       }
-      return changed
+      // A cell that already held the piece counts as laid, so a belt run turns the corner on it, as in the game.
+      return s.kind !== "refused" && s.kind !== "skipped"
     },
-    [update, layer, free, fx],
+    [update, layer, fx],
   )
 
   const pieceCell = (p: Piece, f: Facing): Cell =>
@@ -131,7 +122,7 @@ export function usePaintBoard(editor: EditorController, pack: Pack): PaintBoard 
       facingChanged: setFacing,
     },
     ghostAt: (_frame: RenderFrame, at: Point): Ghost | null => {
-      const ok = free(editor.draft, at)
+      const ok = layer === "map" || piece.piece.kind === "floor" || cellAt(gridOf(editor.draft), at).kind === "floor"
       const { icon } = piece
       if (typeof icon === "object") return { at, facing, ok, what: { kind: "building", look: icon } }
       return { at, facing, ok, what: { kind: icon } }
@@ -143,6 +134,26 @@ export function usePaintBoard(editor: EditorController, pack: Pack): PaintBoard 
     rotate,
     toast,
   }
+}
+
+/** What one paint stroke did to a layer. `already` means the cell held that piece before. */
+export type Stroke = { readonly kind: "placed" | "erased"; readonly draft: Draft } | { readonly kind: "already" | "refused" | "skipped" }
+
+/**
+ * Paints `cell(current)` at `at` on one layer. The map layer takes any piece.
+ * An overlay places only onto the map's empty floor, as the loader requires,
+ * but may always erase, so a piece the map later covered can still be removed.
+ */
+export function stroke(draft: Draft, layer: LayerId, at: Point, cell: (current: Cell) => Cell | null): Stroke {
+  const current = layerOf(draft, layer)
+  if (!current) return { kind: "skipped" }
+  const grid = gridOf(current)
+  const here = cellAt(grid, at)
+  const next = cell(here)
+  if (next === null) return { kind: "skipped" }
+  if (next.kind !== "floor" && layer !== "map" && cellAt(gridOf(draft), at).kind !== "floor") return { kind: "refused" }
+  if (sameCell(next, here)) return { kind: "already" }
+  return { kind: next.kind === "floor" ? "erased" : "placed", draft: withGrid(draft, layer, setCell(grid, at, next)) }
 }
 
 function sameCell(a: Cell, b: Cell): boolean {
