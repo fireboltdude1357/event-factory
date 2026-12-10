@@ -18,6 +18,8 @@ const labels: Partial<Record<FxKind, { readonly text: string; readonly color: st
   keyOutOfOrder: { text: "key out of order", color: warn },
   joined: { text: "matched", color: calm },
   expired: { text: "timed out", color: warn },
+  breakerOpened: { text: "breaker open!", color: bad },
+  breakerClosed: { text: "breaker closed", color: ok },
 }
 
 export function effects(ctx: CanvasRenderingContext2D, fx: readonly Fx[], c: number) {
@@ -120,6 +122,12 @@ export function effects(ctx: CanvasRenderingContext2D, fx: readonly Fx[], c: num
         clock(ctx, cx, cy - c * 0.08, c * 0.2, f.t)
         ctx.globalAlpha = 1
         break
+      case "breakerOpened":
+      case "breakerClosed":
+        ctx.globalAlpha = Math.min(1, fade * 2)
+        lever(ctx, cx, cy - c * 0.08, c * 0.2, f.kind === "breakerOpened", f.t)
+        ctx.globalAlpha = 1
+        break
       case "placed":
         if (f.t > 0.25) puffs(ctx, cx, cy + c * 0.38, c, { ...f, t: (f.t - 0.25) / 0.75 }, 4, 0)
         break
@@ -173,6 +181,32 @@ function comic(ctx: CanvasRenderingContext2D, text: string, x: number, y: number
   ctx.fillStyle = color
   ctx.fillText(text, x, y)
   ctx.globalAlpha = 1
+}
+
+/** A breaker switch whose lever flips: down to red when it opens, up to green when it closes. */
+function lever(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, opens: boolean, t: number) {
+  const lw = Math.max(1.5, r * 0.16)
+  ctx.fillStyle = white
+  ctx.strokeStyle = ink
+  ctx.lineWidth = lw
+  ctx.beginPath()
+  ctx.roundRect(x - r * 0.75, y - r, r * 1.5, r * 2, r * 0.3)
+  ctx.fill()
+  ctx.stroke()
+  const swing = easeOutBack(Math.min(1, t * 2.5))
+  const [from, to] = opens ? [-0.8, 0.8] : [0.8, -0.8]
+  const a = from + (to - from) * swing
+  const tipX = x + Math.sin(a) * r * 0.1
+  const tipY = y + Math.sin(a) * r * 0.8
+  ctx.lineCap = "round"
+  stroke(ctx, ink, lw * 2.2, () => line(ctx, x, y, tipX, tipY))
+  ctx.fillStyle = opens ? bad : ok
+  ctx.lineWidth = lw
+  ctx.beginPath()
+  ctx.arc(tipX, tipY, r * 0.3, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+  ctx.lineCap = "butt"
 }
 
 /** A clock face whose hand sweeps round once: a window that ran out. */

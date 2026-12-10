@@ -28,6 +28,8 @@ const durations: Record<FxKind, number> = {
   keyOutOfOrder: 900,
   joined: 600,
   expired: 800,
+  breakerOpened: 1000,
+  breakerClosed: 800,
   placed: 260,
   removed: 300,
   rejected: 350,

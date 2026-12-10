@@ -416,37 +416,48 @@ export function building(ctx: CanvasRenderingContext2D, c: number, link: Buildin
   const d = depthOf(c)
   const lw = Math.max(1, c * 0.025)
   const corner = s * 0.46
-  const top = -d / 2 - corner
+  // When the title takes the top edge, status badges sit above it so it never hides them.
+  const top = -d / 2 - corner - (titleOnTop(link) && c >= titleMinCell ? c * 0.3 : 0)
 
   if (b.locked) {
     for (const sx of [-1, 1]) screw(ctx, sx * s * 0.36, -d / 2 + (b.shape === "router" ? 0 : s * 0.3), c * 0.045, lw)
   }
 
   let right = 0
-  if (b.retry) {
-    // A kitchen timer: the wedge is the wait still to go. Its tag says which attempt is next.
-    const r = c * 0.13
-    ctx.fillStyle = white
-    ctx.strokeStyle = ink
-    ctx.lineWidth = lw * 1.2
-    ctx.beginPath()
-    ctx.arc(corner, top, r, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = warn
-    ctx.beginPath()
-    ctx.moveTo(corner, top)
-    ctx.arc(corner, top, r * 0.82, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * b.retry.wait)
-    ctx.closePath()
-    ctx.fill()
-    ctx.beginPath()
-    ctx.arc(corner, top, r, 0, Math.PI * 2)
-    ctx.stroke()
-    pill(ctx, -corner * 0.55, top, c, `try ${b.retry.attempt}/${b.retry.of}`, warn, ink)
+  // An open breaker's timer is its cooldown, and its tag replaces the retry's: nothing retries until it half-opens.
+  if (b.breaker?.state === "open") {
+    timer(ctx, corner, top, c * 0.13, lw, b.breaker.left, bad)
+    pill(ctx, -corner * 0.8, top, c, "breaker open", bad, white)
     right = 1
-  } else if (b.state === "failing") pill(ctx, -corner * 0.7, top, c, "!", bad, white)
+  } else if (b.retry) {
+    // A kitchen timer: the wedge is the wait still to go. Its tag says which attempt is next.
+    timer(ctx, corner, top, c * 0.13, lw, b.retry.wait, warn)
+    pill(ctx, -corner * 0.55, top, c, b.breaker?.state === "halfOpen" ? "half-open" : `try ${b.retry.attempt}/${b.retry.of}`, warn, ink)
+    right = 1
+  } else if (b.breaker?.state === "halfOpen") pill(ctx, -corner * 0.55, top, c, "half-open", warn, ink)
+  else if (b.state === "failing") pill(ctx, -corner * 0.7, top, c, "!", bad, white)
   else if (b.state === "stalled") warning(ctx, -corner, top, c * 0.15, lw)
 
   if (b.load > 1) pill(ctx, corner, right ? -d / 2 + corner * 0.75 : top, c, String(b.load), white, ink)
+}
+
+/** A kitchen timer at `x, y`: the wedge is the share of the wait still to go. */
+function timer(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, lw: number, left: number, color: string) {
+  ctx.fillStyle = white
+  ctx.strokeStyle = ink
+  ctx.lineWidth = lw * 1.2
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ctx.moveTo(x, y)
+  ctx.arc(x, y, r * 0.82, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left)
+  ctx.closePath()
+  ctx.fill()
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.stroke()
 }
 
 const shelfShown = 4
@@ -537,6 +548,12 @@ export function pill(ctx: CanvasRenderingContext2D, x: number, y: number, c: num
   ctx.fillText(text, x, y + size * 0.06)
 }
 
+/** The smallest cell size that shows building titles. */
+const titleMinCell = 44
+
+/** Whether a building's title moves to its top edge because something leaves or enters from below. */
+const titleOnTop = (link: BuildingLink) => link.outs.some((o) => o.facing === "south") || (link.building.shape !== "producer" && link.building.facing === "north")
+
 /**
  * Paper labels: a building's title on its front face, and port names when a
  * machine has more than one output. The title moves to the top edge when
@@ -547,10 +564,10 @@ export function tags(ctx: CanvasRenderingContext2D, link: BuildingLink, c: numbe
   const b = link.building
   const cx = (b.at.x + 0.5) * c
   const cy = (b.at.y + 0.5) * c
-  const below = link.outs.some((o) => o.facing === "south") || (b.shape !== "producer" && b.facing === "north")
-  if (c >= 44) label(ctx, cx, below ? cy - c * 0.5 : cy + c * 0.47, b.title, Math.max(10, Math.round(c * 0.145)), ink, c * 1.7)
+  const below = titleOnTop(link)
+  if (c >= titleMinCell) label(ctx, cx, below ? cy - c * 0.5 : cy + c * 0.47, b.title, Math.max(10, Math.round(c * 0.145)), ink, c * 1.7)
   // Above the title when the title takes the top edge, so neither hides the other.
-  if (b.waiting.length > 0) shelf(ctx, cx, below && c >= 44 ? cy - c * 0.63 : cy - c * 0.4, b.waiting, c)
+  if (b.waiting.length > 0) shelf(ctx, cx, below && c >= titleMinCell ? cy - c * 0.63 : cy - c * 0.4, b.waiting, c)
   if (c < 30 || link.outs.filter((o) => o.port !== null).length < 2) return
   for (const out of link.outs) {
     if (out.port === null) continue

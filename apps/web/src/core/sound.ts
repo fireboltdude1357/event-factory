@@ -42,6 +42,14 @@ const cues: Record<Cue, readonly Note[] | null> = {
     [990, 0.05, 0.08, 0.04, "triangle"],
   ],
   expired: [[294, 0, 0.15, 0.05, "square"]],
+  breakerOpened: [
+    [392, 0, 0.05, 0.07, "square"],
+    [196, 0.05, 0.18, 0.07, "square"],
+  ],
+  breakerClosed: [
+    [392, 0, 0.05, 0.05, "triangle"],
+    [784, 0.05, 0.1, 0.05, "triangle"],
+  ],
   placed: [
     [180, 0, 0.04, 0.09, "square"],
     [360, 0.02, 0.05, 0.05, "triangle"],
