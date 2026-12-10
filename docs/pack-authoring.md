@@ -111,7 +111,7 @@ Storefront: {
 }
 ```
 
-- Each `emits` entry is a stream. It emits every `every` ticks, `count` times. Omit `count` for an endless stream. A level with an endless source is decided at `maxTicks`.
+- Each `emits` entry is a stream. It emits every `every` ticks, `count` times. Omit `count` for an endless stream. A level with an endless source is decided at `maxTicks`. A level's [traffic spikes](#traffic-spikes-and-endless-runs) shorten `every` while they last.
 - `payloads` are picked by `weight`. `{ seq: "ord-" }` becomes `ord-1`, `ord-2` and so on, counted per stream.
 - The source sends from its front side. `whenBlocked: "wait"` holds the event and slips the schedule, which is backpressure. `"drop"` loses the event, which fails `noLoss`.
 - `duplicateChance` sends the same event twice, as an at-least-once publisher does after a timeout.
@@ -272,6 +272,19 @@ A goal counts first-time deliveries at an external sink: `{ deliver: 20, type: "
 
 A violated constraint loses the level at once. The level is won when every goal is met and the factory has settled: every finite source has emitted its count and no event is left on a belt or in a building. This waits out a late duplicate or drop. A factory that never settles is decided at `maxTicks`: won if every goal is met, lost otherwise.
 
+### Traffic spikes and endless runs
+
+`traffic: { every, length, factor, growth }` makes every source in the level emit faster in spikes. Spike k, counted from 0, starts at tick `every * (k + 1)` and lasts `length` ticks. During it a source emits `factor + k * growth` times as often, rounded to whole ticks and at least once a tick. Between spikes each source keeps its own `every`. `every` is a whole number of at least 2, `length` is at least 1 and less than `every`, `factor` is at least 1 and `growth` is at least 0.
+
+```ts
+traffic: { every: 120, length: 50, factor: 2, growth: 0.5 },
+endless: true,
+```
+
+The schedule is the same for every layout, and the payload and duplicate rolls still key on each stream's count. A traffic level teaches capacity: one consumer keeps up between spikes and falls behind in one. Pair it with `maxLatency` and with a source that has `whenBlocked: "drop"` and a `noLoss` constraint, so a line that falls behind loses. With `whenBlocked: "wait"` the source slows down to match the line and nothing breaks.
+
+`endless: true` offers the player an endless run of the level: the same map and palette with no `maxTicks`, which ends when a constraint breaks and scores the ticks survived. Surviving to `maxTicks` with every goal met counts as winning the level. In `pack:check` an endless level is an ordinary level, so its reference solution must win at `maxTicks` and its counterexamples must lose before then. The loader rejects an endless level whose map or palette has a source stream with a `count`, because a source that runs out would settle the factory and end the run. Give the spikes `growth` above 0 so a good line still breaks eventually, or the endless run never ends.
+
 ### Hints
 
 `{ when: { tick: 60 }, text }` fires at a tick. `{ when: { on: "stalled", kind: "PaymentService" }, text }` fires the first time that telemetry tag appears, optionally only for one kind. Tags: `emitted`, `accepted`, `produced`, `failed`, `retrying`, `deadLettered`, `dropped`, `delivered`, `duplicateApplied`, `duplicateIgnored`, `outOfOrder`, `keyOutOfOrder`, `joined`, `expired`, `breakerOpened`, `breakerClosed`, `stalled`, `unstalled`. The run's own records (`objectiveProgress`, `hint`, `finished`) are not hint tags, and the editor and loader reject them.
@@ -282,6 +295,7 @@ A violated constraint loses the level at once. The level is won when every goal 
 | --- | --- |
 | Solution lost, out of time, goals short | Raise `maxTicks`, lower goal counts, or speed up the slowest building (`ticks`, `workers`, `ticksPerEvent`). |
 | Solution lost to `maxDeadLettered` or `noLoss` | Read the last telemetry. Raise `maxAttempts`, lower a fault `chance`, or change `seed`. Keep the level's lesson. |
+| Solution lost to `noLoss` or `maxLatency` in a traffic spike | Lower `factor` or `growth`, lengthen the gap between spikes (`every`), or raise the solution's capacity with more `workers` or a larger `budget`. |
 | Counterexample won | The level does not punish that mistake. Tighten a goal or add the constraint the mistake should break. |
 | A consumer dead-letters events with reason `schema` | The event's version lacks a field the recipe copies. Add an upcaster in front of the consumer, route the old version elsewhere with `where: { version }`, or stop copying the dropped field. |
 | Solution lost to `maxDeadLettered` during an outage | Lower `opensAfter` or raise `cooldown`, so fewer events use up their attempts while the downstream is down. |

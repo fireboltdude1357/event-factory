@@ -73,6 +73,8 @@ No roll names a position, an entity id or a tick. Moving a building or adding a 
 
 An outage window is the one exception, and it is a schedule, not luck (ADR 0003). A fault with `during: { from, until }` applies only to attempts that finish at a tick `t` with `from <= t < until`. Inside the window it still rolls on identity. Outside it, it rolls nothing. Which events fall inside the window depends on when the layout gets them there, so two correct layouts can see different events fail during an outage. A run is still a pure function of the pack, the seed and the command log.
 
+Traffic spikes are the other schedule by tick (ADR 0003). With `traffic: { every, length, factor, growth }`, spike k starts at tick `every * (k + 1)` and lasts `length` ticks. A source that emits during spike k schedules its next emission `round(every / (factor + k * growth))` ticks later, at least 1, instead of its own `every`. `spikeAt` and `emitInterval` in `pack/model.ts` are pure functions of the tick. The payload and duplicate rolls still hash the stream and its count `n`, so a spike changes when events appear and how many, never which payload the nth event gets. A source that is blocked with `whenBlocked: "wait"` emits nothing while it waits, so it skips part of the spike rather than catching up.
+
 Entity ids are minted in placement order, and map order is ascending id order, so phase 1 visits buildings in the same order on every replay.
 
 ## Schema failures and duplicates
@@ -84,6 +86,8 @@ A new event's parcel is drawn as a duplicate when an earlier event has the same 
 ## Outcomes
 
 A violated constraint loses at once. Constraints are monotone counts, so that is final. A win needs every goal met and a settled factory: every finite source has emitted its count and no parcel is live. A factory that never settles is decided at `maxTicks`.
+
+An endless run lifts `maxTicks` for a scenario with `endless: true`. The session runs a copy of the scenario with `maxTicks` set to infinity, and its sources never run out, so the factory never settles and the run ends only when a constraint breaks. Its score is the ticks survived. `SessionSnapshot.passedAt` records the tick the run reached the level's real `maxTicks` with every goal met and no constraint broken, which a normal run counts as a win. `pack:check` treats an endless scenario like any other: its reference solution must win at `maxTicks`, and its counterexamples must lose.
 
 Conservation holds after every tick: `minted = live + delivered + duplicateApplied + duplicateIgnored + deadLettered + dropped + consumed`, where `consumed` counts parcels a machine retired by producing new events. The tests check it on every tick of every run. A mismatch is an engine bug, never a level outcome.
 
