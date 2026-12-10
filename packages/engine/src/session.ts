@@ -123,6 +123,13 @@ export interface Session {
   inspect(target: InspectTarget): Inspection | null;
   /** The type of an event a telemetry record names, or null for an id this run never minted. */
   typeOf(event: EventId): EventTypeId | null;
+  /**
+   * Whether the game shows this record to the player. An order violation shows
+   * only where one of the level's `inOrder` constraints watches its tag, so
+   * harmless cross-key interleaving in a partitioned level stays quiet. Every
+   * other record shows. Metrics and constraints still count every record.
+   */
+  shows(t: Telemetry): boolean;
 
   /** For tutorials: typed by tag. Returns unsubscribe. */
   on<T extends TelemetryTag>(tag: T, listener: (t: TelemetryOf<T>) => void): () => void;
@@ -213,12 +220,15 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
   const ticksPerSecond = options.ticksPerSecond ?? 10;
   const typeOrder = new Map([...pack.events.keys()].map((id, i) => [id, i]));
   const frames = options.frames ?? animationFrames;
-  // Cross-key interleaving is harmless in a partitioned level, so an order tag flashes only where a constraint watches it.
-  const watches = (tag: FlashTag, kind: KindId): boolean =>
-    (tag !== "outOfOrder" && tag !== "keyOutOfOrder") ||
+  const watches = (tag: "outOfOrder" | "keyOutOfOrder", kind: KindId): boolean =>
     scenario.constraints.some((c) => c.kind === "inOrder" && c.per === (tag === "outOfOrder" ? "source" : "partitionKey") && (c.at === "anyExternal" || c.at === kind));
 
   let sim: Sim = createSim(pack, scenario);
+  const shows = (t: Telemetry): boolean => {
+    if (t.tag !== "outOfOrder" && t.tag !== "keyOutOfOrder") return true;
+    const placed = sim.layout.placements.get(t.entity);
+    return placed?.build.kind === "building" && watches(t.tag, placed.build.id);
+  };
   let clock: SessionSnapshot["clock"] = "paused";
   let speed: SessionSnapshot["speed"] = 1;
   let stopFrames: (() => void) | null = null;
@@ -436,14 +446,18 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
         if (t === undefined || sim.tick - t.tick >= flashTicks) break;
         if (!isFlash(t)) continue;
         const placed = sim.layout.placements.get(t.entity);
-        if (placed !== undefined && (placed.build.kind === "belt" || watches(t.tag, placed.build.id)))
+        if (placed !== undefined && shows(t))
           flashes.push({ id: i, at: placed.at, tag: t.tag, age: sim.tick - t.tick, color: pack.events.get(sim.log.get(t.event).type)?.color ?? "#888888" });
       }
 
       return { run, tick: sim.tick, time: sim.tick + fraction, ticksPerTile: tpt, width: scenario.width, height: scenario.height, terrain: scenario.terrain, buildings, belts, parcels, flashes };
     },
 
-    inspect: (target) => inspectSim(sim, target),
+    inspect: (target) => {
+      const inspection = inspectSim(sim, target);
+      return inspection?.trace == null ? inspection : { ...inspection, trace: { ...inspection.trace, timeline: inspection.trace.timeline.filter(shows) } };
+    },
+    shows,
     typeOf: (event) => (event >= 0 && event < sim.log.size ? sim.log.get(event).type : null),
 
     on(tag, listener) {

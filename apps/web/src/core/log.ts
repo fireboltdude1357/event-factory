@@ -63,6 +63,7 @@ export function useEventLog(level: LevelController): readonly LogLine[] {
       }
       const fresh: LogLine[] = []
       for (const t of records) {
+        if (!session.shows(t)) continue
         const line = describe(t, nameOf, ofEvent)
         if (line) fresh.push({ ...line, id: ids.current++, tick: t.tick })
       }

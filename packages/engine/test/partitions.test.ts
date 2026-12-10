@@ -148,29 +148,36 @@ describe("partitioned brokers", () => {
   });
 });
 
-describe("order flashes", () => {
-  const flashesOf = (broker: Broker, constraints: readonly Constraint<typeof catalog>[]) => {
+describe("order violations the player sees", () => {
+  const seenIn = (broker: Broker, constraints: readonly Constraint<typeof catalog>[]) => {
     const pack = level(broker, constraints);
     const session = createSession(pack, onlyLevel(pack).id);
     const recorded = new Set<string>();
+    const shown = new Set<string>();
     const flashed = new Set<string>();
-    session.onAny((t) => recorded.add(t.tag));
+    session.onAny((t) => {
+      recorded.add(t.tag);
+      if (session.shows(t)) shown.add(t.tag);
+    });
     while (session.getSnapshot().status.kind === "running") {
       session.step();
       for (const f of session.frame().flashes) flashed.add(f.tag);
     }
     session.dispose();
-    return { recorded, flashed };
+    return { recorded, shown, flashed };
   };
 
-  it("show only the tags a constraint watches", () => {
-    const partitioned = flashesOf("Log", [{ kind: "inOrder", per: "partitionKey" }]);
+  it("are only the tags a constraint watches, on the map and in the logs", () => {
+    const partitioned = seenIn("Log", [{ kind: "inOrder", per: "partitionKey" }]);
     expect(partitioned.recorded).toContain("outOfOrder");
+    expect(partitioned.shown).not.toContain("outOfOrder");
     expect(partitioned.flashed).not.toContain("outOfOrder");
 
-    const competing = flashesOf("Queue", [{ kind: "inOrder", per: "partitionKey" }]);
-    expect(competing.flashed).toContain("keyOutOfOrder");
-    expect(competing.flashed).not.toContain("outOfOrder");
+    const competing = seenIn("Queue", [{ kind: "inOrder", per: "partitionKey" }]);
+    for (const seen of [competing.shown, competing.flashed]) {
+      expect(seen).toContain("keyOutOfOrder");
+      expect(seen).not.toContain("outOfOrder");
+    }
   });
 });
 
