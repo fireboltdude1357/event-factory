@@ -4,15 +4,13 @@ import { Still } from "../core/board"
 import { Markdown } from "../core/markdown"
 import { useProgress } from "../core/progress"
 import { shelfHash } from "../core/route"
+import type { Shelved } from "../core/shelf"
 import { startFrame } from "../core/stills"
 import { confettiColors } from "./draw"
 import { paint } from "./paint"
 
-/** One pack on the shelf, decoded on its own so a broken pack shows its issues on its own card while the others play. */
-export type Shelved = { readonly dir: string; readonly loaded: Result.Result<Pack, PackInvalid> }
-
 /** The root screen when no pack was chosen: a card per pack in `packs/`, each opening that pack's level list. */
-export function Shelf({ shelf, onOpen }: { readonly shelf: readonly Shelved[]; readonly onOpen: (packId: string) => void }) {
+export function Shelf({ shelf }: { readonly shelf: readonly Shelved[] }) {
   return (
     <div className="toy-bench min-h-dvh font-sans text-ink">
       <main className="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:pt-12">
@@ -27,7 +25,7 @@ export function Shelf({ shelf, onOpen }: { readonly shelf: readonly Shelved[]; r
           {shelf.map((shelved, i) => (
             <li key={shelved.dir} data-pack={shelved.dir}>
               {Result.isSuccess(shelved.loaded) ? (
-                <PackCard pack={shelved.loaded.success} color={confettiColors[i % confettiColors.length] ?? "#3a86ff"} onOpen={onOpen} />
+                <PackCard pack={shelved.loaded.success} color={confettiColors[i % confettiColors.length] ?? "#3a86ff"} />
               ) : (
                 <BrokenCard dir={shelved.dir} error={shelved.loaded.failure} />
               )}
@@ -39,17 +37,13 @@ export function Shelf({ shelf, onOpen }: { readonly shelf: readonly Shelved[]; r
   )
 }
 
-function PackCard({ pack, color, onOpen }: { readonly pack: Pack; readonly color: string; readonly onOpen: (packId: string) => void }) {
+function PackCard({ pack, color }: { readonly pack: Pack; readonly color: string }) {
   const progress = useProgress(pack)
   const done = pack.scenarios.filter((s) => progress.has(s.id)).length
   const [first] = pack.scenarios
   return (
     <a
       href={`#${shelfHash({ pack: pack.id, route: { kind: "level", id: "" } })}`}
-      onClick={(e) => {
-        e.preventDefault()
-        onOpen(pack.id)
-      }}
       className="toy-key group flex h-full flex-col overflow-hidden bg-panel"
       style={{ borderRadius: 22 }}
     >
