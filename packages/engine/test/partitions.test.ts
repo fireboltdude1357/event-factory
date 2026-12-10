@@ -1,6 +1,6 @@
 import { Result } from "effect";
 import { describe, expect, it } from "vitest";
-import { createSim, type Sim } from "../src/index.js";
+import { createSession, createSim, type Pack, type Sim } from "../src/index.js";
 import { defineCatalog, definePack, type Constraint } from "../src/pack/authoring.js";
 import { belt, finish, load, nothing, tagged } from "./helpers.js";
 
@@ -79,11 +79,15 @@ const level = (broker: Broker, constraints: readonly Constraint<typeof catalog>[
     }),
   );
 
-const run = (broker: Broker, constraints: readonly Constraint<typeof catalog>[] = []): Sim => {
-  const pack = level(broker, constraints);
+const onlyLevel = (pack: Pack) => {
   const scenario = pack.scenarios[0];
   if (scenario === undefined) throw new Error("no scenario");
-  return finish(createSim(pack, scenario));
+  return scenario;
+};
+
+const run = (broker: Broker, constraints: readonly Constraint<typeof catalog>[] = []): Sim => {
+  const pack = level(broker, constraints);
+  return finish(createSim(pack, onlyLevel(pack)));
 };
 
 const entityAt = (sim: Sim, x: number, y: number) => sim.layout.byCell.get(y * sim.scenario.width + x);
@@ -122,9 +126,7 @@ describe("partitioned brokers", () => {
 
   it("move partitions when a consumer is linked mid-run", () => {
     const pack = level("Log", [], false);
-    const scenario = pack.scenarios[0];
-    if (scenario === undefined) throw new Error("no scenario");
-    const sim = createSim(pack, scenario);
+    const sim = createSim(pack, onlyLevel(pack));
     for (let i = 0; i < 20; i++) sim.step();
     expect(acceptedAt(sim, 2, 0).length).toBeGreaterThan(0);
     expect(acceptedAt(sim, 2, 2)).toEqual([]);
@@ -143,6 +145,32 @@ describe("partitioned brokers", () => {
     }
     expect(new Set([...consumersOf.values()].map((s) => s.size))).toEqual(new Set([1]));
     expect(new Set([...consumersOf.values()].flatMap((s) => [...s])).size).toBe(2);
+  });
+});
+
+describe("order flashes", () => {
+  const flashesOf = (broker: Broker, constraints: readonly Constraint<typeof catalog>[]) => {
+    const pack = level(broker, constraints);
+    const session = createSession(pack, onlyLevel(pack).id);
+    const recorded = new Set<string>();
+    const flashed = new Set<string>();
+    session.onAny((t) => recorded.add(t.tag));
+    while (session.getSnapshot().status.kind === "running") {
+      session.step();
+      for (const f of session.frame().flashes) flashed.add(f.tag);
+    }
+    session.dispose();
+    return { recorded, flashed };
+  };
+
+  it("show only the tags a constraint watches", () => {
+    const partitioned = flashesOf("Log", [{ kind: "inOrder", per: "partitionKey" }]);
+    expect(partitioned.recorded).toContain("outOfOrder");
+    expect(partitioned.flashed).not.toContain("outOfOrder");
+
+    const competing = flashesOf("Queue", [{ kind: "inOrder", per: "partitionKey" }]);
+    expect(competing.flashed).toContain("keyOutOfOrder");
+    expect(competing.flashed).not.toContain("outOfOrder");
   });
 });
 
@@ -213,9 +241,7 @@ describe("the per-key watermark", () => {
   );
 
   it("catches A2 after A3 even with B5 between them", () => {
-    const scenario = pack.scenarios[0];
-    if (scenario === undefined) throw new Error("no scenario");
-    const sim = finish(createSim(pack, scenario));
+    const sim = finish(createSim(pack, onlyLevel(pack)));
     const arrivals = tagged(sim.history, "delivered").map((t) => {
       const origin = sim.log.get(t.event).origin;
       return `${String(sim.log.get(t.event).payload["conv"])}${origin.kind === "root" ? origin.seq : "?"}`;
