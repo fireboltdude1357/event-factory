@@ -252,23 +252,35 @@ async function idleFlow() {
   await button(page, "Show solution").click()
   await button(page, "Play").click()
   await page.waitForTimeout(1500)
-  // A busy machine paints a few frames a second, and a frozen map paints none. Wait up to 6 s for 10,
-  // which ends before the level is won at tick 88.
-  const a = await paints(page)
-  const started = Date.now()
-  let b = a
-  while (b - a < 10 && Date.now() - started < 6000) {
-    await page.waitForTimeout(250)
-    b = await paints(page)
-  }
-  const playedMs = Date.now() - started
+  // Count the page's animation frames and the board's paints over the same 3 s, which ends before the level is won at
+  // tick 88. A map that paints every frame matches the frame count on a loaded machine too, where frames come a few a
+  // second. A map that paints only when the session changes paints about 10 times a second against 60 frames.
+  const played = await page.evaluate(
+    (ms) =>
+      new Promise((resolve) => {
+        const cv = document.querySelector("canvas[data-cell]")
+        const start = Number(cv.dataset.paints)
+        const t0 = performance.now()
+        let frames = 0
+        requestAnimationFrame(function count(now) {
+          if (now - t0 >= ms) return resolve({ frames, paints: Number(cv.dataset.paints) - start })
+          frames++
+          requestAnimationFrame(count)
+        })
+      }),
+    3000,
+  )
   await button(page, "Pause").click()
   await page.mouse.move(5, 5)
   await page.waitForTimeout(2000)
   const c = await paints(page)
   await page.waitForTimeout(2000)
   const d = await paints(page)
-  record("running-map-animates", b - a >= 10, `${b - a} paints in ${playedMs} ms of play`)
+  record(
+    "running-map-animates",
+    played.frames >= 3 && played.paints >= 0.9 * played.frames,
+    `${played.paints} paints in ${played.frames} animation frames over 3 s of play`,
+  )
   record("paused-map-is-still", d === c, `${d - c} paints in two seconds paused`)
   await context.close()
 }
