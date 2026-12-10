@@ -141,10 +141,13 @@ export const machine: Behaviour<MachineKind, MachineState> = {
       return true;
     };
 
-    // Moves the breaker after a finished attempt. Attempts that were running when it opened finish without moving it;
-    // while half-open, only the probe's result counts.
+    // Which finished attempts may move the breaker this tick, fixed before any finishes: every one while closed,
+    // only the probe's while half-open, none while open. A probe that closes the breaker leaves this tick's other results uncounted.
+    const counts = breaker.state === "closed" ? "all" : breaker.state === "halfOpen" ? breaker.probe : null;
+
+    // Moves the breaker after a finished attempt. Attempts that were running when it opened finish without moving it.
     const record = (index: number, parcel: Parcel, outcome: "succeeded" | "failed" | "schema") => {
-      if (config === null) return;
+      if (config === null || (counts !== "all" && counts !== index)) return;
       if (breaker.state === "closed") {
         if (outcome === "schema") return;
         const failures = outcome === "failed" ? breaker.failures + 1 : 0;
@@ -155,7 +158,7 @@ export const machine: Behaviour<MachineKind, MachineState> = {
         }
         return;
       }
-      if (breaker.state !== "halfOpen" || breaker.probe !== index) return;
+      if (breaker.state !== "halfOpen") return;
       // A schema failure says nothing about the downstream, so the breaker waits for another probe.
       if (outcome === "schema") breaker = { state: "halfOpen", probe: null };
       else if (outcome === "succeeded") {

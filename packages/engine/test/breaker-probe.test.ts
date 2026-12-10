@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createSim, type Sim } from "../src/index.js";
 import type { MachineState } from "../src/sim/archetypes/machine.js";
-import { finish, load } from "./helpers.js";
+import { finish, load, tagged } from "./helpers.js";
 
 // Three workers take one event each, A, B and C, and their attempts finish
 // at different ticks. A short outage fails them, and a breaker that opens on
@@ -96,6 +96,76 @@ describe("probe order across slots", () => {
         probe = b.state === "halfOpen" ? b.probe : null;
       });
       expect(checked).toBeGreaterThan(0);
+    });
+  }
+});
+
+// Two workers take a Long event and a Trip event, one per slot in either
+// order. Trip fails, opens the breaker for 2 ticks, and probes with its
+// retry. Long started before the breaker opened, and an outage fails it in
+// the tick the probe succeeds.
+const straggler = (first: "Long" | "Trip") =>
+  load({
+    id: "straggler",
+    title: "",
+    doc: "",
+    catalog: {
+      belt: { title: "belt", doc: "", ticksPerTile: 1 },
+      events: { Long: { doc: "", fields: { id: "string" } }, Trip: { doc: "", fields: { id: "string" } } },
+      kinds: {
+        Source: {
+          archetype: "source",
+          title: "",
+          doc: "",
+          whenBlocked: "wait",
+          emits: (first === "Long" ? ["Long", "Trip"] : ["Trip", "Long"]).map((type) => ({ type, every: 1, count: 1, payloads: [{ values: { id: type } }] })),
+        },
+        Machine: {
+          archetype: "machine",
+          title: "",
+          doc: "",
+          outputs: { out: "front" },
+          workers: 2,
+          recipes: [
+            { consume: "Long", ticks: first === "Long" ? 7 : 5, emit: [] },
+            { consume: "Trip", ticks: 2, emit: [] },
+          ],
+          unmatched: "refuse",
+          failures: { maxAttempts: 3, backoff: { fixed: 1 }, exhausted: "drop", breaker: { opensAfter: 1, cooldown: 2 } },
+        },
+        Sink: { archetype: "sink", title: "", doc: "", accepts: ["Long"], ticksPerEvent: 1, role: { kind: "external", dedupe: "none" } },
+      },
+    },
+    scenarios: [
+      {
+        id: "level",
+        title: "",
+        brief: "",
+        seed: 1,
+        maxTicks: 30,
+        map: ["SMK"],
+        legend: { S: { kind: "Source", facing: "east" }, M: { kind: "Machine", facing: "east" }, K: { kind: "Sink", facing: "east" } },
+        unlocked: ["belt"],
+        faults: [
+          { kinds: ["Machine"], event: "Trip", timing: "beforeEffect", during: { from: 0, until: 5 } },
+          { kinds: ["Machine"], event: "Long", timing: "beforeEffect", during: { from: 7, until: 9 } },
+        ],
+        goals: [{ deliver: 1, type: "Long", at: "Sink" }],
+        solution: { map: ["..."], legend: {} },
+      },
+    ],
+  });
+
+describe("a straggler that fails as the probe succeeds", () => {
+  for (const first of ["Long", "Trip"] as const) {
+    it(`leaves the breaker closed from a ${first === "Long" ? "lower" : "higher"} slot than the probe`, () => {
+      const pack = straggler(first);
+      const sim = finish(createSim(pack, pack.scenarios[0] ?? (undefined as never)));
+      const closed = tagged(sim.history, "breakerClosed");
+      expect(closed).toHaveLength(1);
+      expect(tagged(sim.history, "failed").filter((t) => sim.log.get(t.event).type === "Long").map((t) => t.tick)).toEqual(closed.map((t) => t.tick));
+      expect(tagged(sim.history, "breakerOpened")).toHaveLength(1);
+      expect(machineOf(sim).breaker.state).toBe("closed");
     });
   }
 });
