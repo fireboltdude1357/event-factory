@@ -249,12 +249,12 @@ async function idleFlow() {
   const { context, page } = await open(desktop, "idle")
   // The first level, so this flow runs on a pack with only one.
   await openLevel(page, 0)
-  await button(page, "Show solution").click()
+  // On the empty map the example pack's source waits for a belt, so ticks run with no effects. Only a map that paints
+  // every frame while playing paints between ticks there. It paints on nearly every animation frame, also on a loaded
+  // machine that runs a few frames a second. A map that paints only when the session changes paints 10 times a second
+  // against 60 frames. Another pack's source may drop and flash, which keeps both painting and weakens this check.
   await button(page, "Play").click()
-  await page.waitForTimeout(1500)
-  // Count the page's animation frames and the board's paints over the same 3 s, which ends before the level is won at
-  // tick 88. A map that paints every frame matches the frame count on a loaded machine too, where frames come a few a
-  // second. A map that paints only when the session changes paints about 10 times a second against 60 frames.
+  await page.waitForTimeout(500)
   const played = await page.evaluate(
     (ms) =>
       new Promise((resolve) => {
@@ -271,16 +271,22 @@ async function idleFlow() {
     3000,
   )
   await button(page, "Pause").click()
-  await page.mouse.move(5, 5)
-  await page.waitForTimeout(2000)
-  const c = await paints(page)
-  await page.waitForTimeout(2000)
-  const d = await paints(page)
   record(
     "running-map-animates",
     played.frames >= 3 && played.paints >= 0.9 * played.frames,
     `${played.paints} paints in ${played.frames} animation frames over 3 s of play`,
   )
+
+  // The solution run starts effects, which must end once paused.
+  await button(page, "Show solution").click()
+  await button(page, "Play").click()
+  await page.waitForTimeout(1500)
+  await button(page, "Pause").click()
+  await page.mouse.move(5, 5)
+  await page.waitForTimeout(2000)
+  const c = await paints(page)
+  await page.waitForTimeout(2000)
+  const d = await paints(page)
   record("paused-map-is-still", d === c, `${d - c} paints in two seconds paused`)
   await context.close()
 }
