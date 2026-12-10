@@ -31,7 +31,7 @@ The package `exports` map exposes only `.` and `./author`, so engine internals c
 
 `step()` advances the tick and runs four phases in a fixed order:
 
-1. Each building, in ascending entity id, runs its behaviour's `tick`. A behaviour is pure over its own state. It returns intents (send, drop, consume, deliver, fail, retry, outOfOrder, joined, expired) and whether it is stalled. It creates events and parcels only through `ctx.mint` and `ctx.copy`, which record their telemetry, and it can send only to an out side that is linked and empty.
+1. Each building, in ascending entity id, runs its behaviour's `tick`. A behaviour is pure over its own state. It returns intents (send, drop, consume, deliver, fail, retry, outOfOrder, joined, expired, breakerOpened, breakerClosed) and whether it is stalled. It creates events and parcels only through `ctx.mint` and `ctx.copy`, which record their telemetry, and it can send only to an out side that is linked and empty.
 2. `moveParcels` runs every receiver in downstream-first order. A belt tile pulls one ready parcel from its feeders, round-robin. A building's back side offers the parcel at its feeder to `accept`, which takes, refuses or discards it. A refusal leaves the parcel where it is, and that is the only backpressure rule. Each slot has one writer in this phase, so merges need no arbitration.
 3. `observe` folds this tick's telemetry into `Metrics`. The sim sets the parcel counts, fires hints, and re-evaluates status when a count changed, the factory settled, or `maxTicks` arrived.
 4. `objectiveProgress`, `hint` and `finished` records are appended to the history.
@@ -46,9 +46,19 @@ In phase 1 a machine first pairs its window: each half, in arrival order, takes 
 
 The product's origin names the consumed event as `by` and the partner as `joined`. Keys, correlation, latency and root order follow `by`. `trace` walks the causation graph with each event listed once. `path` follows `by` to the root, `joined` lists the other ancestors, and `descendants` lists each event under the first parent the walk reaches it from.
 
+## Circuit breakers
+
+A breaker is machine configuration too: `failures.breaker: { opensAfter, cooldown }`. `MachineState.breaker` is a three-state union in `sim/archetypes/machine.ts`, and a machine without a breaker stays closed.
+
+- **Closed** counts fault failures in a row. A success resets the count. A schema failure neither counts nor resets it (D9), because the downstream never saw the call. At `opensAfter` the breaker opens until `tick + cooldown` and records `breakerOpened` for the event whose attempt opened it.
+- **Open** refuses every parcel in `accept`, join halves included, which pushes back up the belt. A backoff slot whose resume tick has passed stays in backoff and is marked `held`. Attempts already running finish. Their failures schedule retries as usual but do not move the breaker, so they cannot extend the cooldown.
+- **Half-open** starts on the first tick at or after `until`. The first slot to ask for work becomes the probe. Slots go in index order, so that is the held retry in the lowest slot. With no held retry, it is the first waiting pair, else the next parcel `accept` takes for a recipe. While the probe runs, `accept` refuses everything and the other retries stay held. Only the probe's result moves the breaker. A success closes it and records `breakerClosed`. A fault failure counts as one of that event's attempts and opens the breaker again. A schema failure leaves it half-open for the next probe.
+
+A pair works in one slot, so a pair is one job and one probe. The loader rejects `opensAfter >= maxAttempts`, because the failure that opens the breaker would use up its event's last attempt and leave nothing held to probe with (D10). A held retry that resumes records `retrying` a second time, with `held: true` and `at` set to the tick it really resumed, so a trace shows how long the breaker kept it.
+
 ## What the map draws
 
-`session.frame()` is the only thing a painter reads. Besides positions it reports what each building is doing: its `shape` (derived from the kind by `shapeOf`), its out sides, how far its current job is (`work`), a retry wait with the attempt number (`retry`), a broker's buffer (`fill`), a partitioned broker's partitions with the direction of each owner and its buffered count (`partitions`) and a join's waiting halves with the share of each window left (`waiting`). `time` is the tick plus the share of the next one already elapsed, so belt and job animation hold still while the clock is paused. Every flash carries an id that is unique within a run, and the app starts one short effect per id. Nothing on screen is scripted: an effect exists because a telemetry record does. An order violation (`outOfOrder` or `keyOutOfOrder`) flashes only at a sink that one of the level's `inOrder` constraints watches with the matching `per`, so cross-key interleaving in a partitioned level stays quiet.
+`session.frame()` is the only thing a painter reads. Besides positions it reports what each building is doing: its `shape` (derived from the kind by `shapeOf`), its out sides, how far its current job is (`work`), a retry wait with the attempt number (`retry`), a broker's buffer (`fill`), a partitioned broker's partitions with the direction of each owner and its buffered count (`partitions`) a join's waiting halves with the share of each window left (`waiting`), and a machine's breaker when it is open, with the share of its cooldown left, or half-open (`breaker`). `time` is the tick plus the share of the next one already elapsed, so belt and job animation hold still while the clock is paused. Every flash carries an id that is unique within a run, and the app starts one short effect per id. Nothing on screen is scripted: an effect exists because a telemetry record does. An order violation (`outOfOrder` or `keyOutOfOrder`) flashes only at a sink that one of the level's `inOrder` constraints watches with the matching `per`, so cross-key interleaving in a partitioned level stays quiet.
 
 The canvas repaints only while the clock plays, an effect is still running, or something changed. The verify drive checks this by counting paints.
 
@@ -59,13 +69,15 @@ A run is a function of the pack, the scenario seed and the command log. There is
 - A fault roll hashes `("fault", faultIndex, idempotencyKey, attempt)`. For a join it is the consumed event's key.
 - A source's payload and duplicate rolls hash `(kindId, "payload" | "dup", streamIndex, n)`, where `n` counts events in that stream.
 
-No roll names a position or an entity id. Moving a building or adding a belt changes when events arrive, not which ones fail, so the luck the reference solution got in `pack:check` is the luck every layout gets. `example-pack.test.ts` proves this with an extra belt and a moved PaymentService.
+No roll names a position, an entity id or a tick. Moving a building or adding a belt changes when events arrive, not how their rolls come out, so the luck the reference solution got in `pack:check` is the luck every layout gets. `example-pack.test.ts` proves this with an extra belt and a moved PaymentService.
+
+An outage window is the one exception, and it is a schedule, not luck (ADR 0003). A fault with `during: { from, until }` applies only to attempts that finish at a tick `t` with `from <= t < until`. Inside the window it still rolls on identity. Outside it, it rolls nothing. Which events fall inside the window depends on when the layout gets them there, so two correct layouts can see different events fail during an outage. A run is still a pure function of the pack, the seed and the command log.
 
 Entity ids are minted in placement order, and map order is ascending id order, so phase 1 visits buildings in the same order on every replay.
 
 ## Schema failures and duplicates
 
-A machine checks the consumed event's payload against the fields its recipe copies before it rolls any fault. A payload holds exactly its own version's fields, so a missing field means the event's version cannot feed this recipe. The attempt fails with `reason: "schema"`, skips retries and goes to `exhausted`. `FailCause` in `telemetry.ts` keeps schema failures apart from fault failures, so a breaker can leave them uncounted (decision D9 in `docs/plans/2026-12-10-event-factory-v2.md`).
+A machine checks the consumed event's payload against the fields its recipe copies before it rolls any fault. A payload holds exactly its own version's fields, so a missing field means the event's version cannot feed this recipe. The attempt fails with `reason: "schema"`, skips retries and goes to `exhausted`. `FailCause` in `telemetry.ts` keeps schema failures apart from fault failures, so a breaker can leave them uncounted (decision D9 in `docs/plans/2026-12-10-event-factory-v2.md`, and [Circuit breakers](#circuit-breakers)).
 
 A new event's parcel is drawn as a duplicate when an earlier event has the same idempotency key and is not one of its ancestors (`redoesEarlierEvent` in `event-log.ts`). A retry after an `afterEffect` fault is a duplicate. An upcaster's output, whose parent has the same key, is not.
 
