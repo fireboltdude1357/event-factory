@@ -304,3 +304,12 @@ defineCatalog({
   ...base,
   kinds: { S: { ...contacts, emits: [{ type: "B", every: 1, payloads: [{ version: 3, values: { id: "x" } }] }] } },
 });
+
+defineCatalog({
+  belt: base.belt,
+  events: {
+    // @ts-expect-error a versioned event needs a key, or its upcast gets a new idempotency key
+    Contact: { doc: "", version: 2, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } } },
+  },
+  kinds: {},
+});

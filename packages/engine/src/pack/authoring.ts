@@ -51,7 +51,7 @@ export interface EventDecl {
    * The full field set of each older version, keyed by version number below
    * `version`, e.g. `{ 1: { id: "string", phone: "string" } }`. A field keeps
    * one type in every version, and every `key` and `partitionKey` field is in
-   * every version.
+   * every version. A type with `versions` needs a `key`.
    */
   readonly versions?: { readonly [version: number]: FieldDecls };
   readonly color?: `#${string}`;
@@ -279,9 +279,11 @@ export interface CatalogDecl<Es extends EventDecls, Ks extends { readonly [id: s
 
 export type AnyCatalog = CatalogDecl<EventDecls, { readonly [id: string]: KindDecl<EventDecls> }>;
 
-/** Narrows each event's `key` and `partitionKey` to its own field names. */
+/** Narrows each event's `key` and `partitionKey` to its own field names, and requires a `key` on a versioned event so an upcast keeps its input's idempotency key. */
 type CheckEvents<Es extends EventDecls> = {
-  readonly [T in keyof Es]: { readonly key?: readonly FieldName<Es[T]>[]; readonly partitionKey?: FieldName<Es[T]> };
+  readonly [T in keyof Es]: { readonly partitionKey?: FieldName<Es[T]> } & (Es[T] extends { readonly versions: object }
+    ? { readonly key: readonly [FieldName<Es[T]>, ...FieldName<Es[T]>[]] }
+    : { readonly key?: readonly FieldName<Es[T]>[] });
 };
 
 export function defineCatalog<

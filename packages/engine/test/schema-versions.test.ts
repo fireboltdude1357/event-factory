@@ -222,6 +222,13 @@ describe("loading schema versions", () => {
     ]);
   });
 
+  it("rejects versions on an event type without a key, because only a key carries the idempotency key through an upcast", () => {
+    const contact = { ...v2, key: [] };
+    expect(issuesOf(withEvent(contact, { values: { id: "a", email: "x" } }))).toEqual([
+      { path: "catalog.events.Contact.key", message: "Contact declares versions, so it needs a key; an upcast keeps its input's idempotency key only through the key fields" },
+    ]);
+  });
+
   it("rejects an old version without the partition key field", () => {
     const contact = { version: 2, fields: { id: "string", accountId: "string" }, versions: { 1: { id: "string" } }, partitionKey: "accountId" };
     expect(issuesOf(withEvent(contact, { values: { id: "a", accountId: "x" } }))).toEqual([

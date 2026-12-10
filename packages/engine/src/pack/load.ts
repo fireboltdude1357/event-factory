@@ -322,6 +322,7 @@ function resolveEvents(decl: PackSource, report: Report): ReadonlyMap<EventTypeI
       if (!fields.has(field)) report(`${path}.key[${k}]`, `${name} has no field "${field}"`);
     });
     if (e.partitionKey !== undefined && !fields.has(e.partitionKey)) report(`${path}.partitionKey`, `${name} has no field "${e.partitionKey}"`);
+    if (e.versions !== undefined && (e.key ?? []).length === 0) report(`${path}.key`, `${name} declares versions, so it needs a key; an upcast keeps its input's idempotency key only through the key fields`);
     const version = e.version ?? 1;
     if (e.version !== undefined) integer(report, `${path}.version`, e.version, 1);
     checkColor(report, `${path}.color`, e.color);
