@@ -3,9 +3,11 @@
 // runs a simulation. package.json `exports` lists only these two paths, so
 // `@event-factory/engine/src/sim/movement` fails to resolve from outside.
 
-export { loadPack, PackInvalid, type PackIssue } from "./pack/load.js";
+// PackDeclSchema decodes a raw pack without resolving it, for tools that edit pack source such as the web level editor.
+export { loadPack, PackInvalid, PackDeclSchema, type PackIssue, type PackSource } from "./pack/load.js";
 export type { Pack, Scenario, Kind, EventType, Facing, OutSide, Point } from "./pack/model.js";
 
+export { checkScenario, type ScenarioVerdict } from "./check.js";
 export { createSim, runScenario, type Sim, type SimView, type RunReport, type Trace } from "./sim/sim.js";
 export { CommandRejected, outSides, sideDirection, type Command, type RejectReason } from "./sim/world.js";
 export { telemetryTags, type Telemetry, type TelemetryTag, type TelemetryOf, type Outcome } from "./sim/telemetry.js";
