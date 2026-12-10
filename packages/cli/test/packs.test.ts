@@ -19,13 +19,17 @@ const loadDir = async (dir: string): Promise<Pack> => {
   return Effect.runSync(loadPack(mod.default));
 };
 
-function replay(pack: Pack, scenario: Scenario) {
+/** Every telemetry record and every event record of one run. */
+function replay(pack: Pack, scenario: Scenario, placements: Scenario["solution"]) {
   const sim = createSim(pack, scenario);
-  for (const p of scenario.solution) {
+  for (const p of placements) {
     expect(Result.isSuccess(sim.apply({ kind: "place", at: p.at, facing: p.facing, build: p.build }))).toBe(true);
   }
   while (sim.status.kind === "running") sim.step();
-  return sim.history;
+  // Every minted event has an emitted or produced record.
+  const events = sim.history.flatMap((t) => (t.tag === "emitted" || t.tag === "produced" ? [sim.log.get(t.event)] : []));
+  expect(events).toHaveLength(sim.log.size);
+  return { history: sim.history, events };
 }
 
 describe.each(packDirs.map((dir, i) => [packNames[i], dir] as const))("packs/%s", (_name, dir) => {
@@ -43,8 +47,12 @@ describe.each(packDirs.map((dir, i) => [packNames[i], dir] as const))("packs/%s"
     expect(bare).toEqual([]);
   });
 
-  it("replays every level's solution to identical telemetry from the same seed", async () => {
+  it("replays every layout of every level to identical telemetry and events from the same seed", async () => {
     const pack = await loadDir(dir);
-    for (const scenario of pack.scenarios) expect(replay(pack, scenario)).toEqual(replay(pack, scenario));
+    for (const scenario of pack.scenarios) {
+      for (const placements of [scenario.solution, ...scenario.counterexamples.map((c) => c.placements)]) {
+        expect(replay(pack, scenario, placements)).toEqual(replay(pack, scenario, placements));
+      }
+    }
   });
 });
