@@ -130,7 +130,7 @@ export const machine: Behaviour<MachineKind, MachineState> = {
       // retries, mints nothing, and is not a fault a breaker counts (D9).
       const missing = missingField(recipe, event, joined);
       if (missing !== null) {
-        intents.push({ kind: "fail", parcel: slot.parcel, attempt: slot.attempt, cause: { reason: "schema", timing: "beforeEffect", field: missing } });
+        intents.push({ kind: "fail", parcel: slot.parcel, partner: slot.partner, attempt: slot.attempt, cause: { reason: "schema", timing: "beforeEffect", field: missing } });
         return exhaust(parcels, []);
       }
       const fault = faultFor(kind, event, slot.attempt, ctx);
@@ -139,13 +139,13 @@ export const machine: Behaviour<MachineKind, MachineState> = {
         return flush(outputs(kind, recipe, slot.parcel, event, joined, ctx, true), null);
       }
 
-      intents.push({ kind: "fail", parcel: slot.parcel, attempt: slot.attempt, cause: { reason: "fault", timing: fault.timing } });
+      intents.push({ kind: "fail", parcel: slot.parcel, partner: slot.partner, attempt: slot.attempt, cause: { reason: "fault", timing: fault.timing } });
       // After the effect, the outputs already happened. The retry will make them
       // again: new event ids, same idempotency keys.
       const outbox = fault.timing === "afterEffect" ? outputs(kind, recipe, slot.parcel, event, joined, ctx, false) : [];
       if (slot.attempt < kind.failures.maxAttempts) {
         const resumeAt = Tick(ctx.tick + delay(kind, slot.attempt));
-        intents.push({ kind: "retry", parcel: slot.parcel, attempt: slot.attempt + 1, at: resumeAt });
+        intents.push({ kind: "retry", parcel: slot.parcel, partner: slot.partner, attempt: slot.attempt + 1, at: resumeAt });
         return flush(outbox, { phase: "backoff", parcel: slot.parcel, partner: slot.partner, recipe: slot.recipe, attempt: slot.attempt + 1, resumeAt });
       }
       return exhaust(parcels, outbox);

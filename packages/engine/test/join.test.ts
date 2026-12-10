@@ -188,6 +188,10 @@ describe("windowed joins", () => {
       ["Settlement", "p-2"],
     ]);
     expect(reconciled(sim).map((e) => e.payload.paymentId)).toEqual(["p-1", "p-3", "p-4", "p-5"]);
+    for (const half of parked(sim)) {
+      const tags = trace(sim, half.id).timeline.map((t) => t.tag);
+      expect([tags.filter((t) => t === "failed").length, tags.filter((t) => t === "retrying").length]).toEqual([3, 2]);
+    }
   });
 
   it("conserves parcels on every tick while halves wait and a pair is in backoff", () => {

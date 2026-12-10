@@ -43,8 +43,9 @@ export type Intent =
   | { readonly kind: "deliver"; readonly parcel: Parcel; readonly outcome: "delivered" | "duplicateApplied" | "duplicateIgnored" | "deadLettered" }
   /** `per` names the watermark the arrival fell behind: the source's, or the source's for one partition key value. */
   | { readonly kind: "outOfOrder"; readonly per: "source" | "partitionKey"; readonly parcel: Parcel; readonly expectedAfter: number; readonly seq: number }
-  | { readonly kind: "fail"; readonly parcel: Parcel; readonly attempt: number; readonly cause: FailCause }
-  | { readonly kind: "retry"; readonly parcel: Parcel; readonly attempt: number; readonly at: Tick }
+  /** `partner` is a join's second half, which shares the attempt. Null outside a join. */
+  | { readonly kind: "fail"; readonly parcel: Parcel; readonly partner: Parcel | null; readonly attempt: number; readonly cause: FailCause }
+  | { readonly kind: "retry"; readonly parcel: Parcel; readonly partner: Parcel | null; readonly attempt: number; readonly at: Tick }
   /** Two join halves met. `parcel` is the consumed half. */
   | { readonly kind: "joined"; readonly parcel: Parcel; readonly partner: Parcel }
   /** A join half's window ran out. A drop or a send follows it. */

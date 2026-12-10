@@ -14,8 +14,8 @@ export const hintTags = [
   "emitted", //         source created a root event
   "accepted", //        a building took a parcel off its input
   "produced", //        a machine minted a caused event
-  "failed", //          a work attempt failed
-  "retrying", //        a failed attempt was rescheduled
+  "failed", //          a work attempt failed; on a join, `partner` is the other half
+  "retrying", //        a failed attempt was rescheduled; on a join, `partner` is the other half
   "deadLettered", //    a deadLetter sink took a parcel
   "dropped", //         a parcel left the factory without arriving anywhere
   "delivered", //       an external sink applied an effect (first time for its key)
@@ -59,8 +59,8 @@ export type Telemetry =
   | (OfParcel & { readonly tag: "emitted" | "accepted" | "deadLettered" | "delivered" | "duplicateApplied" | "duplicateIgnored" | "expired" })
   | (OfParcel & { readonly tag: "joined"; readonly partner: EventId })
   | (OfParcel & { readonly tag: "produced"; readonly cause: EventId })
-  | (OfParcel & { readonly tag: "failed"; readonly attempt: number } & FailCause)
-  | (OfParcel & { readonly tag: "retrying"; readonly attempt: number; readonly at: Tick })
+  | (OfParcel & { readonly tag: "failed"; readonly partner?: EventId; readonly attempt: number } & FailCause)
+  | (OfParcel & { readonly tag: "retrying"; readonly partner?: EventId; readonly attempt: number; readonly at: Tick })
   | (OfParcel & { readonly tag: "dropped"; readonly reason: DropReason })
   | (OfParcel & { readonly tag: "outOfOrder" | "keyOutOfOrder"; readonly expectedAfter: number; readonly seq: number })
   | (Base & { readonly tag: "stalled" | "unstalled" })
