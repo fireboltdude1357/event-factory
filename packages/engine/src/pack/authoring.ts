@@ -99,14 +99,19 @@ type SourcePayloadOf<E extends EventDecl> = E extends { readonly versions: infer
 /** A `versions` key as a number, so `{ "1": ... }` and `{ 1: ... }` both mean version 1. */
 type VersionOf<N> = N extends number ? N : N extends `${infer K extends number}` ? K : never;
 
-/** The whole numbers from 1 up to N - 1. */
+/**
+ * The whole numbers from 1 up to N - 1. Past 64 it widens to every number, so
+ * the recursion stays short and the loader checks the rest.
+ */
 type Below<N extends number, Counted extends unknown[] = [unknown], Out = never> = number extends N
   ? number
   : N extends 0 | 1
     ? Out
     : Counted["length"] extends N
       ? Out
-      : Below<N, [...Counted, unknown], Out | Counted["length"]>;
+      : Counted["length"] extends 64
+        ? number
+        : Below<N, [...Counted, unknown], Out | Counted["length"]>;
 
 /** Content predicate over one event type's payload, at any of its versions. Plain data, so the inspector can print it. */
 export type Where<E extends EventDecl> = WhereOn<AnyVersionFields<E>>;
