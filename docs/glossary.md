@@ -17,6 +17,8 @@
 - **Constraint.** A monotone count that loses the level once crossed, such as `noLoss` or `maxDeadLettered`.
 - **Settled.** Every finite source has emitted its count and no parcel is left on a belt or in a building. A level is won only when settled with every goal met, or at `maxTicks` with every goal met.
 - **Counterexample.** A layout that must lose, with the lesson it proves. `pack:check` always adds the bare map.
+- **Join.** A machine recipe that pairs an event it consumes with an event of a second type that has the same value in one field, and produces from the pair. Reconciliation is a join.
+- **Window.** Where a join's halves wait for their partners, beside the machine's workers. A half leaves the window when it pairs. It expires when its `within` ticks run out first.
 - **Telemetry.** The single ordered stream of facts about a run. Metrics, goals, hints, the HUD and traces all read it.
 - **Debrief.** A scenario's optional lesson, shown when the level is won.
 - **Reference time.** The ticks the scenario's reference solution takes. The game shows it beside the player's time.
