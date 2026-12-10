@@ -169,6 +169,7 @@ export function createSim(pack: Pack, scenarioRef: ScenarioId | Scenario): Sim {
 
   const applyIntent = (entity: EntityId, intent: Intent) => {
     const of = (parcel: Parcel) => ({ tick, entity, parcel: parcel.id, event: parcel.event });
+    const partnerOf = (partner: Parcel | null) => (partner === null ? {} : { partner: partner.event });
     switch (intent.kind) {
       case "send": {
         const buffers = out.get(entity) ?? new Map<Side, Parcel>();
@@ -188,10 +189,10 @@ export function createSim(pack: Pack, scenarioRef: ScenarioId | Scenario): Sim {
         pending.push({ ...of(intent.parcel), tag: intent.per === "source" ? "outOfOrder" : "keyOutOfOrder", expectedAfter: intent.expectedAfter, seq: intent.seq });
         return;
       case "fail":
-        pending.push({ ...of(intent.parcel), tag: "failed", attempt: intent.attempt, ...intent.cause });
+        pending.push({ ...of(intent.parcel), tag: "failed", ...partnerOf(intent.partner), attempt: intent.attempt, ...intent.cause });
         return;
       case "retry":
-        pending.push({ ...of(intent.parcel), tag: "retrying", attempt: intent.attempt, at: intent.at, held: intent.held });
+        pending.push({ ...of(intent.parcel), tag: "retrying", ...partnerOf(intent.partner), attempt: intent.attempt, at: intent.at, held: intent.held });
         return;
       case "joined":
         pending.push({ ...of(intent.parcel), tag: "joined", partner: intent.partner.event });
@@ -461,7 +462,7 @@ export interface Trace {
   readonly joined: readonly EventRecord[];
   /** Everything caused by the requested event, transitively, each once, under the first parent the walk reaches it from. */
   readonly descendants: readonly { readonly event: EventRecord; readonly depth: number }[];
-  /** Telemetry for every event in path and descendants, in tick order. */
+  /** Telemetry for every event in the chain, and for the join work it shared as a partner, in tick order. */
   readonly timeline: readonly Telemetry[];
   /** Other events with the same idempotency key, outside this chain: the duplicates. An upcast's own parent is not one. */
   readonly siblings: readonly EventId[];
@@ -508,7 +509,7 @@ export function trace(sim: Pick<SimView, "log" | "history">, event: EventId): Tr
     path,
     joined,
     descendants,
-    timeline: sim.history.filter((t) => "event" in t && (ids.has(t.event) || (t.tag === "joined" && ids.has(t.partner)))),
+    timeline: sim.history.filter((t) => "event" in t && (ids.has(t.event) || ("partner" in t && t.partner !== undefined && ids.has(t.partner)))),
     siblings: sim.log.withKey(target.idempotencyKey).filter((id) => !ids.has(id)),
   };
 }
