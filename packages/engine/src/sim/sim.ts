@@ -191,13 +191,15 @@ export function createSim(pack: Pack, scenarioRef: ScenarioId | Scenario): Sim {
         pending.push({ ...of(intent.parcel), tag: "failed", attempt: intent.attempt, ...intent.cause });
         return;
       case "retry":
-        pending.push({ ...of(intent.parcel), tag: "retrying", attempt: intent.attempt, at: intent.at });
+        pending.push({ ...of(intent.parcel), tag: "retrying", attempt: intent.attempt, at: intent.at, held: intent.held });
         return;
       case "joined":
         pending.push({ ...of(intent.parcel), tag: "joined", partner: intent.partner.event });
         return;
       case "expired":
-        pending.push({ ...of(intent.parcel), tag: "expired" });
+      case "breakerOpened":
+      case "breakerClosed":
+        pending.push({ ...of(intent.parcel), tag: intent.kind });
         return;
     }
   };
@@ -434,7 +436,7 @@ export function describeTelemetry(sim: SimView, t: Telemetry): string {
         t.tag === "failed"
           ? ` attempt ${t.attempt} ${t.reason === "schema" ? `schema: its version has no "${t.field}"` : t.timing}`
           : t.tag === "retrying"
-            ? ` attempt ${t.attempt} at t=${t.at}`
+            ? ` attempt ${t.attempt} at t=${t.at}${t.held ? " after the breaker held it" : ""}`
             : t.tag === "dropped"
               ? ` ${t.reason}`
               : t.tag === "outOfOrder" || t.tag === "keyOutOfOrder"

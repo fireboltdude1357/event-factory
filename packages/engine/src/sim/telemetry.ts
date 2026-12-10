@@ -15,7 +15,7 @@ export const hintTags = [
   "accepted", //        a building took a parcel off its input
   "produced", //        a machine minted a caused event
   "failed", //          a work attempt failed
-  "retrying", //        a failed attempt was rescheduled
+  "retrying", //        a failed attempt was rescheduled, or a retry a breaker held resumed
   "deadLettered", //    a deadLetter sink took a parcel
   "dropped", //         a parcel left the factory without arriving anywhere
   "delivered", //       an external sink applied an effect (first time for its key)
@@ -25,6 +25,8 @@ export const hintTags = [
   "keyOutOfOrder", //   a sink saw a root seq lower than one it already saw from that source with the same partition key value
   "joined", //          a join paired two halves; `event` is the consumed half, `partner` the other
   "expired", //         a join half's window ran out before its partner arrived
+  "breakerOpened", //   a machine's circuit breaker opened; `event` is the one whose failed attempt opened it
+  "breakerClosed", //   a half-open breaker's probe succeeded; `event` is the probe
   "stalled", //         an entity could not hand off; once per stall episode
   "unstalled",
 ] as const;
@@ -56,11 +58,16 @@ interface OfParcel extends Base {
 }
 
 export type Telemetry =
-  | (OfParcel & { readonly tag: "emitted" | "accepted" | "deadLettered" | "delivered" | "duplicateApplied" | "duplicateIgnored" | "expired" })
+  | (OfParcel & { readonly tag: "emitted" | "accepted" | "deadLettered" | "delivered" | "duplicateApplied" | "duplicateIgnored" | "expired" | "breakerOpened" | "breakerClosed" })
   | (OfParcel & { readonly tag: "joined"; readonly partner: EventId })
   | (OfParcel & { readonly tag: "produced"; readonly cause: EventId })
   | (OfParcel & { readonly tag: "failed"; readonly attempt: number } & FailCause)
-  | (OfParcel & { readonly tag: "retrying"; readonly attempt: number; readonly at: Tick })
+  /**
+   * Scheduled when the attempt fails, with `held: false` and the planned tick.
+   * A retry a breaker kept waiting past that tick is recorded again when it
+   * resumes, with `held: true` and the real tick.
+   */
+  | (OfParcel & { readonly tag: "retrying"; readonly attempt: number; readonly at: Tick; readonly held: boolean })
   | (OfParcel & { readonly tag: "dropped"; readonly reason: DropReason })
   | (OfParcel & { readonly tag: "outOfOrder" | "keyOutOfOrder"; readonly expectedAfter: number; readonly seq: number })
   | (Base & { readonly tag: "stalled" | "unstalled" })

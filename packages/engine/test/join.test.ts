@@ -12,9 +12,10 @@ interface Options {
   readonly workers?: number;
   readonly maxAttempts?: number;
   readonly duplicateChance?: number;
+  readonly breaker?: { readonly opensAfter: number; readonly cooldown: number };
 }
 
-const catalog = ({ captures = 5, settlements = 5, within = 20, workers = 1, maxAttempts = 3, duplicateChance = 0 }: Options) =>
+const catalog = ({ captures = 5, settlements = 5, within = 20, workers = 1, maxAttempts = 3, duplicateChance = 0, breaker }: Options) =>
   defineCatalog({
     belt,
     events: {
@@ -63,7 +64,7 @@ const catalog = ({ captures = 5, settlements = 5, within = 20, workers = 1, maxA
           },
         ],
         unmatched: "refuse",
-        failures: { maxAttempts, backoff: { fixed: 3 }, exhausted: { route: "exceptions" } },
+        failures: { maxAttempts, backoff: { fixed: 3 }, exhausted: { route: "exceptions" }, ...(breaker === undefined ? {} : { breaker }) },
       },
       Ledger: { archetype: "sink", title: "Ledger", doc: "", accepts: ["Reconciled"], ticksPerEvent: 1, role: { kind: "external", dedupe: "idempotencyKey" } },
       Exceptions: { archetype: "sink", title: "Exceptions", doc: "", ticksPerEvent: 1, role: { kind: "deadLetter" } },
@@ -201,6 +202,26 @@ describe("windowed joins", () => {
     const sim = run({ captures: 8, settlements: 8, maxAttempts: 4 }, twoFeeds, { faults: [{ kinds: ["Matcher"], chance: 0.6, timing: "afterEffect" }] }, watch);
     expect(both).toBe(true);
     expect(sim.status.kind).toBe("finished");
+  });
+
+  it("probes a half-open breaker with one pair, as one job", () => {
+    let probes = 0;
+    const watch = (sim: Sim) => {
+      const entity = entityAt(sim, 4, 1);
+      const matcher = entity === undefined ? undefined : sim.entities.get(entity);
+      if (matcher?.archetype !== "machine" || matcher.state.breaker.state !== "halfOpen" || matcher.state.breaker.probe === null) return;
+      const working = matcher.state.slots.filter((s) => s.phase === "working");
+      expect(working).toHaveLength(1);
+      expect(working[0]?.phase === "working" && working[0].partner).not.toBeNull();
+      probes++;
+    };
+    const outage = { kinds: ["Matcher"], timing: "beforeEffect", during: { from: 10, until: 40 } } as const;
+    const sim = run({ captures: 8, settlements: 8, workers: 2, maxAttempts: 4, within: 60, breaker: { opensAfter: 2, cooldown: 8 } }, twoFeeds, { faults: [outage] }, watch);
+    expect(probes).toBeGreaterThan(0);
+    const closed = tagged(sim.history, "breakerClosed");
+    expect(closed).toHaveLength(1);
+    expect(sim.log.get(closed[0]?.event ?? (-1 as never)).type).toBe("Capture");
+    expect(reconciled(sim).length + parked(sim).filter((e) => e.type === "Capture").length).toBe(8);
   });
 
   it("expires a redelivered half after its pair is done", () => {

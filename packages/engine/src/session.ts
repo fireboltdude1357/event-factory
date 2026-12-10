@@ -72,6 +72,12 @@ export interface RenderFrame {
     readonly partitions: readonly { readonly owner: Facing | null; readonly held: number }[] | null;
     /** A join's halves waiting for their partner, oldest first, with the share of each window still left (1 to 0). Empty for everything else. */
     readonly waiting: readonly { readonly event: EventId; readonly typeIndex: number; readonly color: string; readonly left: number }[];
+    /**
+     * A machine's breaker when it is not closed: open with the share of its
+     * cooldown still left (1 to 0), or half-open, probing or waiting for a
+     * probe. Null when closed or when the kind has no breaker.
+     */
+    readonly breaker: { readonly state: "open"; readonly left: number } | { readonly state: "halfOpen"; readonly probing: boolean } | null;
   }[];
   readonly belts: readonly { readonly entity: EntityId; readonly at: Point; readonly facing: Facing; readonly locked: boolean }[];
   /**
@@ -164,6 +170,8 @@ const flashTags = [
   "keyOutOfOrder",
   "joined",
   "expired",
+  "breakerOpened",
+  "breakerClosed",
 ] as const satisfies readonly TelemetryTag[];
 
 /** Telemetry the map flashes. The canvas maps each one to a color. */
@@ -217,6 +225,19 @@ function progress(kind: Kind, entity: EntityState | undefined, now: number): Pro
     return { work, retry, fill: null };
   }
   return none;
+}
+
+function breakerView(kind: Kind, entity: EntityState | undefined, now: number): RenderFrame["buildings"][number]["breaker"] {
+  if (kind.archetype !== "machine" || kind.failures.breaker === null || entity?.archetype !== "machine") return null;
+  const b = entity.state.breaker;
+  switch (b.state) {
+    case "closed":
+      return null;
+    case "open":
+      return { state: "open", left: share((b.until - now) / kind.failures.breaker.cooldown) };
+    case "halfOpen":
+      return { state: "halfOpen", probing: b.probe !== null };
+  }
 }
 
 function partitionLanes(entity: EntityState | undefined, linked: readonly OutSide[], facing: Facing): RenderFrame["buildings"][number]["partitions"] {
@@ -428,6 +449,7 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
           })),
           ...progress(kind, entity, sim.tick + fraction),
           partitions: partitionLanes(entity, sim.layout.topology.linkedSides.get(placed.entity) ?? [], placed.facing),
+          breaker: breakerView(kind, entity, sim.tick + fraction),
           waiting:
             kind.archetype === "machine" && entity?.archetype === "machine"
               ? entity.state.window.map((half) => {

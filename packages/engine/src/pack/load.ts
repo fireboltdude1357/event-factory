@@ -147,6 +147,7 @@ const MachineSchema = Schema.Struct({
     maxAttempts: Schema.Number,
     backoff: Schema.optionalKey(Schema.Union([Schema.Struct({ fixed: Schema.Number }), Schema.Struct({ doubling: Schema.Number })])),
     exhausted: DisposalSchema,
+    breaker: Schema.optionalKey(Schema.Struct({ opensAfter: Schema.Number, cooldown: Schema.Number })),
   }),
 });
 
@@ -185,6 +186,7 @@ const ScenarioSchema = Schema.Struct({
         where: Schema.optionalKey(WhereSchema),
         chance: Schema.optionalKey(Schema.Number),
         timing: Schema.Literals(["beforeEffect", "afterEffect"]),
+        during: Schema.optionalKey(Schema.Struct({ from: Schema.Number, until: Schema.Number })),
       }),
     ),
   ),
@@ -568,6 +570,15 @@ function resolveMachine(
         ? { kind: "fixed" as const, ticks: f.backoff.fixed }
         : { kind: "doubling" as const, ticks: f.backoff.doubling };
   integer(report, `${path}.failures.backoff`, backoff.ticks, 0);
+  if (f.breaker !== undefined) {
+    integer(report, `${path}.failures.breaker.opensAfter`, f.breaker.opensAfter, 1);
+    integer(report, `${path}.failures.breaker.cooldown`, f.breaker.cooldown, 1);
+    if (f.breaker.opensAfter >= f.maxAttempts)
+      report(
+        `${path}.failures.breaker.opensAfter`,
+        `must be below maxAttempts (${f.maxAttempts}): the failure that opens the breaker would use up its event's last attempt and leave nothing to probe with`,
+      );
+  }
 
   return {
     ...base,
@@ -576,7 +587,7 @@ function resolveMachine(
     workers: k.workers,
     recipes,
     unmatched: k.unmatched === "refuse" ? { kind: "refuse" } : disposal(`${path}.unmatched`, k.unmatched),
-    failures: { maxAttempts: f.maxAttempts, backoff, exhausted: disposal(`${path}.failures.exhausted`, f.exhausted) },
+    failures: { maxAttempts: f.maxAttempts, backoff, exhausted: disposal(`${path}.failures.exhausted`, f.exhausted), breaker: f.breaker ?? null },
   };
 }
 
@@ -731,12 +742,18 @@ function resolveScenario(
     const event = f.event === undefined ? undefined : eventAt(events, report, `${fp}.event`, f.event);
     if (f.where !== undefined && f.event === undefined) report(`${fp}.where`, "a where needs `event` to name the event type it reads");
     if (f.chance !== undefined) probability(report, `${fp}.chance`, f.chance);
+    if (f.during !== undefined) {
+      integer(report, `${fp}.during.from`, f.during.from, 0);
+      integer(report, `${fp}.during.until`, f.during.until, 0);
+      if (f.during.until <= f.during.from) report(`${fp}.during.until`, `must be after from (${f.during.from}), got ${f.during.until}: the window runs from \`from\` up to, not including, \`until\``);
+    }
     return {
       kinds: kindIds,
       event: f.event === undefined ? "any" : EventTypeId(f.event),
       where: f.where === undefined ? null : predicate(report, `${fp}.where`, f.where, event?.anyVersionFields ?? null, f.event ?? ""),
       chance: f.chance ?? 1,
       timing: f.timing,
+      during: f.during ?? null,
     };
   });
 
