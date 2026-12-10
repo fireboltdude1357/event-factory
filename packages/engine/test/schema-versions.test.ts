@@ -29,6 +29,17 @@ const catalog = defineCatalog({
     // Two v1 contacts with one business key, one tick apart or far apart.
     RepeatFast: { archetype: "source", title: "", doc: "", whenBlocked: "wait", emits: [{ type: "Contact", every: 1, count: 2, payloads: [{ version: 1, values: { id: "same", phone: "555" } }] }] },
     RepeatSlow: { archetype: "source", title: "", doc: "", whenBlocked: "wait", emits: [{ type: "Contact", every: 40, count: 2, payloads: [{ version: 1, values: { id: "same", phone: "555" } }] }] },
+    // A v2 contact, then a v1 contact with the same business key.
+    Mixed: {
+      archetype: "source",
+      title: "",
+      doc: "",
+      whenBlocked: "wait",
+      emits: [
+        { type: "Contact", every: 1, count: 1, payloads: [{ values: { id: "same", email: "a@b" } }] },
+        { type: "Contact", every: 1, count: 1, payloads: [{ version: 1, values: { id: "same", phone: "555" } }] },
+      ],
+    },
     OldTexter: {
       archetype: "machine",
       title: "Old texter",
@@ -79,7 +90,7 @@ const catalog = defineCatalog({
   },
 });
 
-const play = (map: readonly string[], source: "Crm" | "RepeatFast" | "RepeatSlow" = "Crm") => {
+const play = (map: readonly string[], source: "Crm" | "RepeatFast" | "RepeatSlow" | "Mixed" = "Crm") => {
   const pack = load(
     definePack({
       id: "schema-versions",
@@ -167,6 +178,16 @@ describe("schema versions", () => {
     const inSecondChain = contacts.map((t) => sim.log.get(t.event).correlation === roots[1]);
     expect(inSecondChain.filter(Boolean)).toHaveLength(3);
     expect(contacts.map((t) => sim.duplicates.has(t.parcel))).toEqual(inSecondChain);
+  });
+
+  it("marks the upcast of a repeated key as a duplicate when the first event needed no upcast", () => {
+    const sim = play([".S>U>>M>>K.", "......v....", "......D...."], "Mixed");
+    const [v2, v1] = tagged(sim.history, "emitted");
+    if (v2 === undefined || v1 === undefined) throw new Error("both contacts were not published");
+    expect([sim.log.get(v2.event).version, sim.log.get(v1.event).version]).toEqual([2, 1]);
+    const upcasts = tagged(sim.history, "produced").filter((t) => sim.log.get(t.event).type === "Contact");
+    expect(upcasts.map((t) => sim.log.get(t.event).correlation)).toEqual([v1.event]);
+    expect(upcasts.map((t) => sim.duplicates.has(t.parcel))).toEqual([true]);
   });
 
   it("shows an event type's versions with what each one added and dropped", () => {

@@ -592,7 +592,7 @@ function resolveMachine(
     if (f.breaker.opensAfter >= f.maxAttempts)
       report(
         `${path}.failures.breaker.opensAfter`,
-        `must be below maxAttempts (${f.maxAttempts}): the failure that opens the breaker would use up its event's last attempt and leave nothing to probe with`,
+        `must be below maxAttempts (${f.maxAttempts}), so an event whose attempts fail in a row opens the breaker before it runs out of attempts`,
       );
   }
 

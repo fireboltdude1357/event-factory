@@ -56,10 +56,10 @@ export interface Pair {
 
 /**
  * A circuit breaker's state. Closed counts fault failures in a row. Open
- * refuses parcels and holds retries until `until`. Half-open lets one probe
- * run, in the slot `probe`, and refuses and holds everything else while it
- * does; `probe` is null until a probe starts. Only the probe's own result
- * moves a half-open breaker. A machine without a breaker stays closed.
+ * refuses parcels other than join halves, and holds retries and pairs, until
+ * `until`. Half-open lets one probe run, in the slot `probe`, and refuses and
+ * holds everything else while it does; `probe` is null until a probe
+ * starts. Only the probe's own result moves a half-open breaker. A machine without a breaker stays closed.
  */
 export type BreakerState =
   | { readonly state: "closed"; readonly failures: number }
@@ -99,13 +99,7 @@ export const machine: Behaviour<MachineKind, MachineState> = {
   init: (kind) => ({ slots: Array.from({ length: kind.workers }, () => idle), window: [], paired: [], outbox: [], breaker: closed }),
 
   accept: (kind, state, parcel, event, ctx) => {
-    // An open breaker, or a half-open one whose probe is running, pushes back on everything, join halves included.
-    if (shut(state.breaker)) return { kind: "refuse" };
     const recipe = matchRecipe(kind, event);
-    // Refusing leaves the parcel at the belt head and blocks the line, which
-    // is what an unhandled message type does to a strict consumer.
-    if (recipe === null && kind.unmatched.kind === "refuse") return { kind: "refuse" };
-    if (recipe === null && kind.unmatched.kind === "drop") return { kind: "discard", reason: "unmatched" };
     if (recipe !== null && recipe.join !== null) {
       const half: Waiting = {
         parcel,
@@ -116,6 +110,12 @@ export const machine: Behaviour<MachineKind, MachineState> = {
       };
       return { kind: "take", state: { ...state, window: [...state.window, half] } };
     }
+    // A half only waits, so the breaker lets it in and gates the pair's work instead. Everything else is pushed back.
+    if (shut(state.breaker)) return { kind: "refuse" };
+    // Refusing leaves the parcel at the belt head and blocks the line, which
+    // is what an unhandled message type does to a strict consumer.
+    if (recipe === null && kind.unmatched.kind === "refuse") return { kind: "refuse" };
+    if (recipe === null && kind.unmatched.kind === "drop") return { kind: "discard", reason: "unmatched" };
     const free = state.slots.findIndex((s) => s.phase === "idle");
     if (free < 0) return { kind: "refuse" };
     const slot: Slot =
@@ -252,24 +252,19 @@ export const machine: Behaviour<MachineKind, MachineState> = {
       return false;
     });
 
+    // Every finished attempt moves the breaker before any retry asks to resume, so no slot's index decides what the breaker lets through.
+    const finished = state.slots.map((slot, index): Slot => {
+      if (slot.phase === "working") return ctx.tick >= slot.doneAt ? complete(slot, index) : slot;
+      return slot.phase === "sending" ? flush(slot.outbox, slot.then) : slot;
+    });
     // The slot stays occupied during backoff. Retries cost throughput, on purpose.
-    // Slots go in index order, so a half-open breaker probes with the held retry in the lowest slot.
-    const worked = state.slots.map((slot, index): Slot => {
-      switch (slot.phase) {
-        case "idle":
-          return slot;
-        case "working":
-          return ctx.tick >= slot.doneAt ? complete(slot, index) : slot;
-        case "backoff": {
-          if (ctx.tick < slot.resumeAt) return slot;
-          if (!admits(index)) return slot.held ? slot : { ...slot, held: true };
-          if (slot.held) intents.push({ kind: "retry", parcel: slot.parcel, attempt: slot.attempt, at: ctx.tick, held: true });
-          const ticks = kind.recipes[slot.recipe]?.ticks ?? 0;
-          return { phase: "working", parcel: slot.parcel, partner: slot.partner, recipe: slot.recipe, attempt: slot.attempt, doneAt: Tick(ctx.tick + ticks) };
-        }
-        case "sending":
-          return flush(slot.outbox, slot.then);
-      }
+    // Only slots that started the tick in backoff resume, in index order, so a half-open breaker probes with the held retry in the lowest slot.
+    const worked = finished.map((slot, index): Slot => {
+      if (slot.phase !== "backoff" || state.slots[index]?.phase !== "backoff" || ctx.tick < slot.resumeAt) return slot;
+      if (!admits(index)) return slot.held ? slot : { ...slot, held: true };
+      if (slot.held) intents.push({ kind: "retry", parcel: slot.parcel, attempt: slot.attempt, at: ctx.tick, held: true });
+      const ticks = kind.recipes[slot.recipe]?.ticks ?? 0;
+      return { phase: "working", parcel: slot.parcel, partner: slot.partner, recipe: slot.recipe, attempt: slot.attempt, doneAt: Tick(ctx.tick + ticks) };
     });
     const outbox = send([...state.outbox, ...expired]);
 

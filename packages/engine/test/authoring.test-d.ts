@@ -349,3 +349,14 @@ defineCatalog({
     Crm: { ...contacts, emits: [{ type: "Contact", every: 1, payloads: [{ version: 4, values: { id: "c", email: "c@x" } }] }] },
   },
 });
+
+// A version far past 64 still types: the older-version range widens instead of recursing.
+defineCatalog({
+  belt: base.belt,
+  events: {
+    Contact: { doc: "", version: 5000, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } }, key: ["id"] },
+  },
+  kinds: {
+    Crm: { ...contacts, emits: [{ type: "Contact", every: 1, payloads: [{ version: 4999, values: { id: "c", email: "c@x" } }, { version: 1, values: { id: "c", phone: "555" } }] }] },
+  },
+});

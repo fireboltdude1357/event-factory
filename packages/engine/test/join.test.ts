@@ -224,6 +224,14 @@ describe("windowed joins", () => {
     expect(reconciled(sim).length + parked(sim).filter((e) => e.type === "Capture").length).toBe(8);
   });
 
+  it("lets a partner into the window while the breaker is open, so its half never expires waiting on the belt", () => {
+    const outage = { kinds: ["Matcher"], timing: "beforeEffect", during: { from: 10, until: 40 } } as const;
+    const sim = run({ captures: 8, settlements: 8, workers: 2, maxAttempts: 4, within: 20, breaker: { opensAfter: 2, cooldown: 30 } }, twoFeeds, { faults: [outage] });
+    expect(tagged(sim.history, "breakerOpened").length).toBeGreaterThan(0);
+    expect(tagged(sim.history, "expired")).toEqual([]);
+    expect(reconciled(sim)).toHaveLength(8);
+  });
+
   it("expires a redelivered half after its pair is done", () => {
     const sim = run({ duplicateChance: 1, within: 40 });
     const expired = tagged(sim.history, "expired");

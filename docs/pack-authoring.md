@@ -189,9 +189,9 @@ failures: { maxAttempts: 4, backoff: { fixed: 2 }, exhausted: { route: "dlq" }, 
 ```
 
 - The breaker starts closed. After `opensAfter` failed attempts in a row it opens. A success resets the count.
-- An open breaker refuses every event at the input belt, which pushes back upstream. Retries whose wait is over stay held. Attempts that were already running finish, and their failures do not extend the cooldown.
+- An open breaker refuses every event at the input belt, which pushes back upstream. A join half still gets in, so its partner is never stuck behind the breaker, and the pair waits for the breaker to let it work. Retries whose wait is over stay held. Attempts that were already running finish, and their failures do not extend the cooldown.
 - After `cooldown` ticks it goes half-open and lets one probe through: the held retry in the lowest worker slot, or else the next event a recipe takes. While the probe runs, everything else waits. A probe that succeeds closes the breaker. A probe that fails uses up one of that event's attempts and opens the breaker again.
-- `opensAfter` must be below `maxAttempts`, or the failure that opens the breaker would use up its event's last attempt and leave nothing to probe with. The loader rejects it otherwise.
+- `opensAfter` must be below `maxAttempts`, so an event whose attempts fail in a row opens the breaker before it runs out. The loader rejects it otherwise. The count is the machine's, not the event's. With several workers, another event's success can reset it between one event's failures, so the event whose failure opens the breaker may have no attempt left. Another held retry, or the next event, is then the probe.
 - Only fault failures count. A [schema failure](#schema-versions) is bad data, not a downstream problem, so it never opens a breaker.
 - A join pair is one job, so it is one probe.
 - The map tags an open breaker "breaker open" with a timer for the cooldown left, and a half-open one "half-open". The `breakerOpened` and `breakerClosed` hint tags fire when it opens and closes. A held retry records `retrying` again when it resumes, at the tick it really resumed.
