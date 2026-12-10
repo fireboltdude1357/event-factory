@@ -65,6 +65,23 @@ export function silhouette(ctx: CanvasRenderingContext2D, shape: BuildingShape, 
     case "queue":
       ctx.roundRect(-s / 2, -s * 0.42, s, s * 0.84, s * 0.12)
       return
+    case "partitioned": {
+      // A queue with its corners cut off, so it reads apart from a plain queue before color.
+      const w = s / 2
+      const h = s * 0.44
+      const k = s * 0.16
+      poly(ctx, [
+        [-w + k, -h],
+        [w - k, -h],
+        [w, -h + k],
+        [w, h - k],
+        [w - k, h],
+        [-w + k, h],
+        [-w, h - k],
+        [-w, -h + k],
+      ])
+      return
+    }
     case "topic":
       poly(ctx, [0, 1, 2, 3, 4, 5].map((k) => [Math.cos((k * Math.PI) / 3) * s * 0.55, Math.sin((k * Math.PI) / 3) * s * 0.55] as const))
       return
@@ -108,6 +125,7 @@ interface Live {
   readonly work: number | null
   readonly fill: number | null
   readonly time: number
+  readonly partitions: Building["partitions"]
 }
 
 const blockSize = 0.74
@@ -183,6 +201,44 @@ function motif(ctx: CanvasRenderingContext2D, c: number, s: number, look: Face, 
         ctx.lineWidth = lw
         ctx.stroke()
       }
+      break
+    }
+    case "partitioned": {
+      // One lane per partition (four at most). A lane fills with its share of the buffer, and its arrow points at
+      // the consumer that owns it, so linking a consumer visibly swings lanes over. A lane nobody owns is hollow.
+      stickerY = -s * 0.2
+      const lanes = live?.partitions ?? [null, null, null].map(() => ({ owner: null, held: 0 }))
+      const shown = lanes.slice(0, 4)
+      const total = lanes.reduce((n, l) => n + l.held, 0)
+      const w = s * 0.6
+      const gap = s * 0.025
+      const h = Math.min(s * 0.1, (s * 0.4 - gap * (shown.length - 1)) / shown.length)
+      const top = s * 0.36 - shown.length * h - (shown.length - 1) * gap
+      shown.forEach((lane, i) => {
+        const x = -w / 2 - s * 0.05
+        const y = top + i * (h + gap)
+        ctx.beginPath()
+        ctx.roundRect(x, y, w, h, h / 2)
+        ctx.fillStyle = lane.owner === null ? "#efe6d2" : shade(color, 0.45)
+        ctx.fill()
+        const share = total === 0 || live?.fill == null ? 0 : (live.fill * lane.held) / total
+        if (share > 0) {
+          ctx.save()
+          ctx.clip()
+          ctx.fillStyle = live?.fill === 1 ? "#ffe066" : white
+          ctx.fillRect(x, y, w * Math.min(1, share * lanes.length), h)
+          ctx.restore()
+        }
+        ctx.strokeStyle = ink
+        ctx.lineWidth = lw
+        if (lane.owner === null) ctx.setLineDash([h * 0.4, h * 0.3])
+        ctx.beginPath()
+        ctx.roundRect(x, y, w, h, h / 2)
+        ctx.stroke()
+        ctx.setLineDash([])
+        if (lane.owner !== null) arrowHead(ctx, w / 2 + s * 0.02, y + h / 2, angles[lane.owner], h * 0.75, white, true)
+      })
+      if (lanes.length > shown.length) pill(ctx, w / 2 + s * 0.05, top - h, s, `×${lanes.length}`, white, ink)
       break
     }
     case "handler": {
@@ -352,7 +408,7 @@ export function building(ctx: CanvasRenderingContext2D, c: number, link: Buildin
   const color = toyColor(b)
   if (b.shape !== "producer") mouth(ctx, c, opposite(b.facing), link.fed)
   for (const out of link.outs) tab(ctx, c, out.facing, color, out.linked)
-  block(ctx, c, b, b.state, { work: b.work, fill: b.fill, time })
+  block(ctx, c, b, b.state, { work: b.work, fill: b.fill, time, partitions: b.partitions })
 
   const s = c * blockSize
   const d = depthOf(c)
