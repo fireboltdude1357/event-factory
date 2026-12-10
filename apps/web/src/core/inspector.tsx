@@ -73,7 +73,7 @@ function FactRow({ fact, pack, onInspect }: { readonly fact: Fact; readonly pack
           >
             {fact.id} v{fact.version}
           </button>
-          {current !== undefined && current !== fact.version && <span className="text-amber"> producers now stamp v{current}</span>}
+          {current !== undefined && current > fact.version && <span className="text-amber"> producers now stamp v{current}</span>}
         </Pair>
       )
     }
