@@ -47,7 +47,7 @@ function PackCard({ pack, color }: { readonly pack: Pack; readonly color: string
       className="toy-key group flex h-full flex-col overflow-hidden bg-panel"
       style={{ borderRadius: 22 }}
     >
-      <div className="flex items-center justify-between border-b-[3px] border-ink px-4 py-2" style={{ background: color }}>
+      <div className="flex h-11 items-center justify-between border-b-[3px] border-ink px-4" style={{ background: color }}>
         <span className="font-display text-sm font-bold uppercase tracking-[0.2em] text-ink">
           {pack.scenarios.length} {pack.scenarios.length === 1 ? "level" : "levels"}
         </span>
