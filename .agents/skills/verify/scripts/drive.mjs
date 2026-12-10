@@ -1,7 +1,7 @@
 // Drives the running game through its real UI and writes screenshots,
 // recordings and results.json to --out. Exit 1 when any step fails.
 //
-//   node .agents/skills/verify/scripts/drive.mjs --url http://localhost:5391 --out .verify/runs/<id>/artifacts [--flow all|levels|build|retry|inspect|idle|phone]
+//   node .agents/skills/verify/scripts/drive.mjs --url http://localhost:5391 --out .verify/runs/<id>/artifacts [--flow all|levels|build|retry|inspect|idle|phone|endless]
 //
 // browser.mjs says which browser it drives.
 import { mkdirSync, writeFileSync } from "node:fs"
@@ -16,7 +16,7 @@ const { values: args } = parseArgs({
   },
 })
 if (!args.url || !args.out) throw new Error("--url and --out are required")
-const flows = { levels: levelsFlow, build: buildFlow, retry: retryFlow, inspect: inspectFlow, idle: idleFlow, phone: phoneFlow }
+const flows = { levels: levelsFlow, build: buildFlow, retry: retryFlow, inspect: inspectFlow, idle: idleFlow, phone: phoneFlow, endless: endlessFlow }
 if (args.flow !== "all" && !Object.hasOwn(flows, args.flow))
   throw new Error(`unknown --flow ${args.flow}; expected all|${Object.keys(flows).join("|")}`)
 mkdirSync(args.out, { recursive: true })
@@ -297,6 +297,135 @@ async function phoneFlow() {
   await shot("phone-won")
   record("phone-tap-build-wins", text.startsWith("Level complete"), text)
   record("phone-no-sideways-scroll", listFits && (await fits()), `level list fits: ${listFits}, level screen fits: ${await fits()}`)
+
+  // The endless run, by tap, when the pack has one.
+  await page.goto(args.url)
+  const link = page.locator("a[data-endless]").first()
+  if (await link.count()) {
+    await link.scrollIntoViewIfNeeded()
+    await shot("phone-endless-card")
+    await link.tap()
+    await page.locator("canvas[data-cell]").waitFor()
+    await button(page, "Show solution").tap()
+    await button(page, "2×").tap()
+    await button(page, "Play").tap()
+    await page.locator("[data-spike]").waitFor({ state: "visible", timeout: 60_000 }).catch(() => {})
+    await page.waitForTimeout(800)
+    await shot("phone-endless-spike")
+    const run = await runEndless(page, (b) => b.tap())
+    await page.waitForTimeout(1500)
+    await shot("phone-endless-over")
+    const label = await page.getByText("survived", { exact: true }).count()
+    record("phone-endless-run", run.over && run.ticks > run.bar && label > 0, `run over: ${run.over}, HUD survived ${run.ticks} past the bar of ${run.bar}, label shown: ${label > 0}, screen fits: ${await fits()}`)
+  }
+  await context.close()
+}
+
+// The HUD's tick count and the level's maxTicks, which an endless run must pass to count as a win.
+const hud = (page) => page.locator("[data-ticks]").evaluate((el) => ({ ticks: Number(el.textContent), bar: Number(el.dataset.bar) }))
+const endlessOver = (page) => page.getByRole("heading", { name: "Endless run over" })
+
+// Runs an endless run at 8× until it ends, or pauses it once it is far past the level's bar.
+async function runEndless(page, press) {
+  await press(button(page, "8×"))
+  if (!(await button(page, "Pause").count())) await press(button(page, "Play"))
+  const deadline = Date.now() + 120_000
+  while (Date.now() < deadline && !(await endlessOver(page).count())) {
+    const { ticks, bar } = await hud(page)
+    if (ticks >= bar * 3) {
+      await press(button(page, "Pause"))
+      break
+    }
+    await page.waitForTimeout(250)
+  }
+  return { ...(await hud(page)), over: (await endlessOver(page).count()) > 0 }
+}
+
+// The first endless level's run: open it from its card, watch a spike hit with the reference solution,
+// run to the end, then build the reference by hand so the run counts as the player's.
+async function endlessFlow() {
+  const { context, page, shot } = await open(desktop, "endless")
+  await page.goto(args.url)
+  await levelLinks(page).first().waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  const link = page.locator("a[data-endless]").first()
+  const offered = (await link.count()) > 0
+  record("endless-card", offered, offered ? `the ${await link.getAttribute("data-endless")} card offers an endless run` : "no card offers an endless run")
+  if (!offered) return context.close()
+  await link.scrollIntoViewIfNeeded()
+  await shot("endless-card")
+  await link.click()
+  await page.locator("canvas[data-cell]").waitFor()
+  await page.evaluate(() => document.fonts.ready)
+  const label = await page.getByText("survived", { exact: true }).count()
+  const pressed = await button(page, "∞ Endless run").getAttribute("aria-pressed")
+  record("endless-opens", label > 0 && pressed === "true" && page.url().endsWith("/endless"), `url ${page.url()}, HUD label survived: ${label > 0}, switch pressed: ${pressed}`)
+
+  await button(page, "Show solution").click()
+  await button(page, "2×").click()
+  await button(page, "Play").click()
+  const spike = page.locator("[data-spike]")
+  const hit = await spike.waitFor({ state: "visible", timeout: 60_000 }).then(() => true, () => false)
+  // A second into the spike at 2×, so the belts have started to fill. The first spike lasts longer than that.
+  await page.waitForTimeout(1000)
+  const during = await spike.isVisible()
+  await shot("endless-spike")
+  record("endless-spike-shows", hit && during, hit ? `HUD shows "${await spike.innerText()}" at tick ${(await hud(page)).ticks}, still shown a second in: ${during}` : "no spike within 60 s at 2×")
+  const assisted = await runEndless(page, (b) => b.click())
+  await page.waitForTimeout(1500)
+  await shot("endless-over")
+  const survived = Number(await page.locator("[data-survived]").getAttribute("data-survived").catch(() => "NaN"))
+  record(
+    "endless-survives-past-bar",
+    assisted.over && assisted.ticks > assisted.bar && survived === assisted.ticks,
+    `run over: ${assisted.over}, HUD survived ${assisted.ticks} ticks past the bar of ${assisted.bar}, result card says ${survived}`,
+  )
+
+  // A hand-built copy of the reference: queue at (3,2) feeding PaymentServices at (5,0), (5,2) and (5,4), merging into the ledger.
+  await button(page, "Clear").click()
+  const place = async (title, cells) => {
+    await tool(page, title).click()
+    for (const [x, y] of cells) {
+      const p = await cellCenter(page, x, y)
+      await page.mouse.click(p.x, p.y)
+    }
+  }
+  await place("Kafka partition", [[2, 2], [4, 2]])
+  for (const [from, to] of [
+    [[3, 1], [3, 0]], [[3, 0], [4, 0]], [[6, 0], [10, 0]], [[11, 0], [11, 1]],
+    [[3, 3], [3, 4]], [[3, 4], [4, 4]], [[6, 4], [10, 4]], [[11, 4], [11, 3]],
+    [[6, 2], [11, 2]],
+  ])
+    await drag(page, from, to)
+  await place("orders queue", [[3, 2]])
+  await place("PaymentService", [[5, 0], [5, 2], [5, 4]])
+  await page.keyboard.press("Escape")
+  await shot("endless-built")
+  const own = await runEndless(page, (b) => b.click())
+  await page.waitForTimeout(1500)
+  await shot("endless-best")
+  const best = (await page.getByText("Best run", { exact: true }).count()) > 0
+  const complete = (await page.getByText(/counts as complete/).count()) > 0
+  record("endless-best-run", own.over && best && complete, `own layout survived ${own.ticks} ticks; Best run badge: ${best}, level counts as complete: ${complete}`)
+
+  // Back to the level: tick 0, the same layout, a fresh run.
+  await button(page, "Back to the level").click()
+  await page.getByText("tick", { exact: true }).waitFor()
+  const left = await tool(page, "PaymentService").innerText()
+  const restartOff = await button(page, "Restart").isDisabled()
+  const back = await hud(page)
+  await shot("endless-back")
+  record("endless-back-keeps-layout", left.includes("×0") && restartOff && back.ticks === 0 && !page.url().endsWith("/endless"), `url ${page.url()}, tick ${back.ticks}, PaymentService tile "${left.replace(/\s+/g, " ")}", Restart disabled: ${restartOff}`)
+
+  await page.goto(args.url)
+  await levelLinks(page).first().waitFor()
+  await page.reload()
+  await levelLinks(page).first().waitFor()
+  const card = await page.locator("a[data-endless]").first().innerText()
+  const progress = await page.getByText(/of \d+ levels complete/).innerText()
+  await page.locator("a[data-endless]").first().scrollIntoViewIfNeeded()
+  await shot("endless-card-best")
+  record("endless-best-kept", card.includes(`best run ${own.ticks} ticks`) && progress.startsWith("1 of"), `after a reload the card says "${card.replace(/\s+/g, " ")}" and the list "${progress}"`)
   await context.close()
 }
 
