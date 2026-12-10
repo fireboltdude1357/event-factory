@@ -51,3 +51,11 @@ describe("prove", () => {
     expect(proof.runs[3]?.detail).toMatch(/^Won at tick \d+, but it should lose\./)
   })
 })
+
+describe("validate", () => {
+  it("refuses a draft longer than the editor's tick limit, wherever it came from", () => {
+    const validation = validate(source, { ...draft, maxTicks: 10_000_000 })
+    expect(validation.kind).toBe("invalid")
+    expect(validation.kind === "invalid" ? validation.issues.map((i) => i.path) : []).toEqual(["maxTicks"])
+  })
+})

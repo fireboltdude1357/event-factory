@@ -1,6 +1,6 @@
 import type { Pack, PackSource } from "@event-factory/engine"
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react"
-import { addCounterexample, decodeDraft, mapSize, removeCounterexample, resizeDraft, type Draft, type LayerId, type Proof } from "../core/draft"
+import { addCounterexample, decodeDraft, mapSize, removeCounterexample, resizeDraft, tickLimit, type Draft, type LayerId, type Proof } from "../core/draft"
 import { useEditor, type EditorController } from "../core/editor"
 import { Result } from "effect"
 import { PaintEditor } from "./editor-paint"
@@ -309,8 +309,6 @@ function Block({ title, children }: { readonly title: string; readonly children:
 
 /** The largest map side the editor makes. */
 const maxSide = 40
-/** Check runs on the page's main thread, so the editor caps a level's length. The shipped levels run 900 ticks at most. */
-const tickLimit = 10_000
 
 function LevelPage({ editor }: { readonly editor: EditorController }) {
   const { draft, update } = editor

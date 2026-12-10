@@ -81,7 +81,9 @@ const jsonReplacer = (_key: string, value: unknown): unknown =>
 export function formatResult(result: CheckResult, json: boolean): { readonly text: string; readonly exitCode: 0 | 1 | 2 } {
   const exitCode = result.kind === "invalid" ? 2 : result.verdicts.every((v) => v.kind === "ok") ? 0 : 1;
   if (json) {
-    const body = result.kind === "invalid" ? { kind: "invalid", issues: result.error.issues } : result;
+    // The engine's verdict for a winning counterexample also carries every run for the editor. The CLI keeps its own shape.
+    const verdicts = result.kind === "checked" ? result.verdicts.map((v) => (v.kind === "counterexampleWon" ? { kind: v.kind, scenario: v.scenario, why: v.why, report: v.report } : v)) : [];
+    const body = result.kind === "invalid" ? { kind: "invalid", issues: result.error.issues } : { kind: "checked", verdicts };
     return { text: JSON.stringify(body, jsonReplacer, 2), exitCode };
   }
   if (result.kind === "invalid") {

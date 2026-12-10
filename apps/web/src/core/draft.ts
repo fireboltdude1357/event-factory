@@ -129,7 +129,12 @@ export type Validation =
   | { readonly kind: "invalid"; readonly issues: readonly DraftIssue[] }
 
 /** Appends the draft to the pack's own scenarios and loads the result, so the draft passes exactly what `pack:check` would load. */
+/** Check runs on the page's main thread, so the editor caps a level's length. The shipped levels run 900 ticks at most. */
+export const tickLimit = 10_000
+
 export function validate(source: PackSource, draft: Draft): Validation {
+  // A draft restored from storage never passed through the Max ticks field, so the cap is checked here.
+  if (draft.maxTicks > tickLimit) return { kind: "invalid", issues: [{ path: "maxTicks", message: `at most ${tickLimit} ticks in the editor` }] }
   const index = source.scenarios.length
   const loaded = Effect.runSync(Effect.result(loadPack({ ...source, scenarios: [...source.scenarios, draft] })))
   if (Result.isFailure(loaded)) return { kind: "invalid", issues: loaded.failure.issues.map((issue) => relative(issue, index)) }
