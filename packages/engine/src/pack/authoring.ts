@@ -51,7 +51,7 @@ export interface EventDecl {
    * The full field set of each older version, keyed by version number below
    * `version`, e.g. `{ 1: { id: "string", phone: "string" } }`. A field keeps
    * one type in every version, and every `key` and `partitionKey` field is in
-   * every version.
+   * every version. A type with `versions` needs a `key`.
    */
   readonly versions?: { readonly [version: number]: FieldDecls };
   readonly color?: `#${string}`;
@@ -85,12 +85,28 @@ type SourcePayload<Fs extends FieldDecls, Version> = {
 };
 
 /**
- * A payload at the current version, or at an older version with exactly that
- * version's fields. An event with no `versions` keeps `version` as a bare tag.
+ * A payload at an older version with exactly that version's fields, or with
+ * the current fields at the current version or a version `versions` leaves
+ * out, which is only a tag. An event with no `versions` keeps `version` as a
+ * bare tag.
  */
 type SourcePayloadOf<E extends EventDecl> = E extends { readonly versions: infer V }
-  ? SourcePayload<E["fields"], E extends { readonly version: infer C } ? C : 1> | { [N in keyof V]: SourcePayload<Extract<V[N], FieldDecls>, N> & { readonly version: N } }[keyof V]
+  ?
+      | SourcePayload<E["fields"], E extends { readonly version: infer C extends number } ? C | Exclude<Below<C>, VersionOf<keyof V>> : 1>
+      | { [N in keyof V]: SourcePayload<Extract<V[N], FieldDecls>, VersionOf<N>> & { readonly version: VersionOf<N> } }[keyof V]
   : SourcePayload<E["fields"], number>;
+
+/** A `versions` key as a number, so `{ "1": ... }` and `{ 1: ... }` both mean version 1. */
+type VersionOf<N> = N extends number ? N : N extends `${infer K extends number}` ? K : never;
+
+/** The whole numbers from 1 up to N - 1. */
+type Below<N extends number, Counted extends unknown[] = [unknown], Out = never> = number extends N
+  ? number
+  : N extends 0 | 1
+    ? Out
+    : Counted["length"] extends N
+      ? Out
+      : Below<N, [...Counted, unknown], Out | Counted["length"]>;
 
 /** Content predicate over one event type's payload, at any of its versions. Plain data, so the inspector can print it. */
 export type Where<E extends EventDecl> = WhereOn<AnyVersionFields<E>>;
@@ -314,9 +330,11 @@ export interface CatalogDecl<Es extends EventDecls, Ks extends { readonly [id: s
 
 export type AnyCatalog = CatalogDecl<EventDecls, { readonly [id: string]: KindDecl<EventDecls> }>;
 
-/** Narrows each event's `key` and `partitionKey` to its own field names. */
+/** Narrows each event's `key` and `partitionKey` to its own field names, and requires a `key` on a versioned event so an upcast keeps its input's idempotency key. */
 type CheckEvents<Es extends EventDecls> = {
-  readonly [T in keyof Es]: { readonly key?: readonly FieldName<Es[T]>[]; readonly partitionKey?: FieldName<Es[T]> };
+  readonly [T in keyof Es]: { readonly partitionKey?: FieldName<Es[T]> } & (Es[T] extends { readonly versions: object }
+    ? { readonly key: readonly [FieldName<Es[T]>, ...FieldName<Es[T]>[]] }
+    : { readonly key?: readonly FieldName<Es[T]>[] });
 };
 
 export function defineCatalog<

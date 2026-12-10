@@ -75,12 +75,23 @@ export interface EventLog {
   children(id: EventId): readonly EventId[];
   /** Every event with this key, in creation order. */
   withKey(key: IdempotencyKey): readonly EventId[];
+  /**
+   * True when an earlier event has this event's key and as many ancestors
+   * with that key: a retry, a second run of the same operation, or a root
+   * emitted twice. An upcaster's output keeps its input's key one ancestor
+   * deeper, so an upcast is not a duplicate, even when its input's key was
+   * emitted twice.
+   */
+  redoes(id: EventId): boolean;
 }
 
 export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): EventLog {
   const records: EventRecord[] = [];
   const children = new Map<EventId, EventId[]>();
   const byKey = new Map<IdempotencyKey, EventId[]>();
+  // Per event, how many of its ancestors share its key. Per key, the first event at each such depth.
+  const sameKeyDepth: number[] = [];
+  const firstAtDepth = new Map<IdempotencyKey, EventId[]>();
 
   const get = (id: EventId): EventRecord => {
     const record = records[id];
@@ -98,6 +109,25 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
     return origin.kind === "root"
       ? IdempotencyKey(`${origin.sourceKind}#${origin.stream}.${origin.n}`)
       : IdempotencyKey(`${get(origin.by).idempotencyKey}/${origin.machineKind}.${origin.recipe}.${origin.emit}`);
+  };
+
+  // The nearest same-key ancestor on each path already knows its own depth, so a chain of one key costs one step per event.
+  // A join product has two parents, and either may carry its key, so the walk follows both and keeps the deepest.
+  const parentsOf = (r: EventRecord): readonly EventId[] =>
+    r.origin.kind === "caused" ? (r.origin.joined === undefined ? [r.origin.by] : [r.origin.by, r.origin.joined]) : [];
+  const depthOf = (record: EventRecord): number => {
+    // No event older than the first one with this key can have it.
+    const oldest = byKey.get(record.idempotencyKey)?.[0] ?? record.id;
+    let depth = 0;
+    const seen = new Set<EventId>();
+    for (let up = [...parentsOf(record)], id = up.pop(); id !== undefined; id = up.pop()) {
+      if (id < oldest || seen.has(id)) continue;
+      seen.add(id);
+      const at = get(id);
+      if (at.idempotencyKey === record.idempotencyKey) depth = Math.max(depth, (sameKeyDepth[id] ?? 0) + 1);
+      else up.push(...parentsOf(at));
+    }
+    return depth;
   };
 
   return {
@@ -122,29 +152,21 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
       if (origin.kind === "caused") push(children, origin.by, id);
       if (origin.kind === "caused" && origin.joined !== undefined) push(children, origin.joined, id);
       push(byKey, record.idempotencyKey, id);
+      const depth = depthOf(record);
+      sameKeyDepth[id] = depth;
+      const firsts = firstAtDepth.get(record.idempotencyKey) ?? [];
+      firsts[depth] ??= id;
+      firstAtDepth.set(record.idempotencyKey, firsts);
       return record;
     },
     get,
     children: (id) => children.get(id) ?? [],
     withKey: (key) => byKey.get(key) ?? [],
+    redoes: (id) => {
+      const record = get(id);
+      return firstAtDepth.get(record.idempotencyKey)?.[sameKeyDepth[id] ?? 0] !== id;
+    },
   };
-}
-
-/**
- * True when an earlier event has this event's key and is not one of its
- * ancestors: a retry or a second run of the same operation. An upcaster's
- * output keeps its input's key, and its input is its parent, so an upcast is
- * not a duplicate.
- */
-export function redoesEarlierEvent(log: Pick<EventLog, "get" | "withKey">, record: EventRecord): boolean {
-  const same = log.withKey(record.idempotencyKey);
-  if (same.length < 2) return false;
-  const ancestors = new Set<EventId>();
-  for (let at = record; at.origin.kind === "caused"; ) {
-    at = log.get(at.origin.by);
-    ancestors.add(at.id);
-  }
-  return same.some((id) => id !== record.id && !ancestors.has(id));
 }
 
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {

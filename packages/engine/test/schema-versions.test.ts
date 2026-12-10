@@ -26,6 +26,9 @@ const catalog = defineCatalog({
         { type: "Contact", every: 4, count: 1, payloads: [{ values: { id: { seq: "new-" }, email: "a@b" } }] },
       ],
     },
+    // Two v1 contacts with one business key, one tick apart or far apart.
+    RepeatFast: { archetype: "source", title: "", doc: "", whenBlocked: "wait", emits: [{ type: "Contact", every: 1, count: 2, payloads: [{ version: 1, values: { id: "same", phone: "555" } }] }] },
+    RepeatSlow: { archetype: "source", title: "", doc: "", whenBlocked: "wait", emits: [{ type: "Contact", every: 40, count: 2, payloads: [{ version: 1, values: { id: "same", phone: "555" } }] }] },
     OldTexter: {
       archetype: "machine",
       title: "Old texter",
@@ -49,6 +52,17 @@ const catalog = defineCatalog({
       unmatched: "refuse",
       failures: { maxAttempts: 1, exhausted: "drop" },
     },
+    // Produces the same type with the same key, so a chain of these keeps one key.
+    Touch: {
+      archetype: "machine",
+      title: "Touch",
+      doc: "",
+      outputs: { out: "front" },
+      workers: 1,
+      recipes: [{ consume: "Contact", ticks: 1, emit: [{ port: "out", produce: "Contact", copy: ["id", "email"] }] }],
+      unmatched: "refuse",
+      failures: { maxAttempts: 1, exhausted: "drop" },
+    },
     Mailer: {
       archetype: "machine",
       title: "Mailer",
@@ -65,7 +79,7 @@ const catalog = defineCatalog({
   },
 });
 
-const play = (map: readonly string[]) => {
+const play = (map: readonly string[], source: "Crm" | "RepeatFast" | "RepeatSlow" = "Crm") => {
   const pack = load(
     definePack({
       id: "schema-versions",
@@ -81,7 +95,8 @@ const play = (map: readonly string[]) => {
           maxTicks: 400,
           map,
           legend: {
-            S: { kind: "Crm", facing: "east" },
+            S: { kind: source, facing: "east" },
+            T: { kind: "Touch", facing: "east" },
             O: { kind: "OldTexter", facing: "east" },
             U: { kind: "Upcaster", facing: "east" },
             M: { kind: "Mailer", facing: "east" },
@@ -140,6 +155,18 @@ describe("schema versions", () => {
     const delivered = tagged(sim.history, "delivered").map((t) => idOf(sim, t.event));
     expect(delivered.toSorted()).toEqual(["new-1", "old-1", "old-2", "old-3"]);
     expect(sim.metrics.duplicateIgnored).toBe(3);
+  });
+
+  it.each(["RepeatFast", "RepeatSlow"] as const)("marks only the second chain of a twice-emitted key as duplicates, at every depth (%s)", (source) => {
+    const sim = play([".S>U>T>T>M>>K.", ".........v....", ".........D...."], source);
+    const roots = tagged(sim.history, "emitted").map((t) => t.event);
+    expect(roots).toHaveLength(2);
+    const contacts = tagged(sim.history, "produced").filter((t) => sim.log.get(t.event).type === "Contact");
+    // An upcast and two touches per root, each one more ancestor deep with the key "same".
+    expect(contacts).toHaveLength(6);
+    const inSecondChain = contacts.map((t) => sim.log.get(t.event).correlation === roots[1]);
+    expect(inSecondChain.filter(Boolean)).toHaveLength(3);
+    expect(contacts.map((t) => sim.duplicates.has(t.parcel))).toEqual(inSecondChain);
   });
 
   it("shows an event type's versions with what each one added and dropped", () => {
@@ -219,6 +246,20 @@ describe("loading schema versions", () => {
     expect(issuesOf(withEvent(contact, { values: { id: "a", email: "x" } }))).toEqual([
       { path: "catalog.events.Contact.versions.1", message: 'missing key field "id"; every version needs the key' },
       { path: "catalog.events.Contact.versions.2", message: "version 2 must be a whole number from 1 to 1, below the current version 2" },
+    ]);
+  });
+
+  it("rejects versions on an event type without a key, because only a key carries the idempotency key through an upcast", () => {
+    const contact = { ...v2, key: [] };
+    expect(issuesOf(withEvent(contact, { values: { id: "a", email: "x" } }))).toEqual([
+      { path: "catalog.events.Contact.key", message: "Contact declares versions, so it needs a key; an upcast keeps its input's idempotency key only through the key fields" },
+    ]);
+  });
+
+  it("rejects a second spelling of a version number", () => {
+    const contact = { version: 2, fields: { id: "string", email: "string" }, versions: { "1": { id: "string", phone: "string" }, "01": { id: "string", fax: "string" } } };
+    expect(issuesOf(withEvent(contact, { values: { id: "a", email: "x" } }))).toEqual([
+      { path: "catalog.events.Contact.versions.01", message: "version 01 must be a whole number from 1 to 1, below the current version 2" },
     ]);
   });
 

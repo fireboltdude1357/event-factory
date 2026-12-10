@@ -73,7 +73,7 @@ function FactRow({ fact, pack, onInspect }: { readonly fact: Fact; readonly pack
           >
             {fact.id} v{fact.version}
           </button>
-          {current !== undefined && current !== fact.version && <span className="text-amber"> producers now stamp v{current}</span>}
+          {current !== undefined && current > fact.version && <span className="text-amber"> producers now stamp v{current}</span>}
         </Pair>
       )
     }
@@ -330,7 +330,7 @@ function TelemetryLine({ t, pack, onInspect }: { readonly t: Telemetry; readonly
     case "joined":
       return (
         <>
-          matched with <EventLink id={t.partner} pack={pack} onInspect={onInspect} /> at {at}
+          <EventLink id={t.event} pack={pack} onInspect={onInspect} /> matched with <EventLink id={t.partner} pack={pack} onInspect={onInspect} /> at {at}
         </>
       )
     case "expired":

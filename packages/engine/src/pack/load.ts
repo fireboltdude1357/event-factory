@@ -326,6 +326,7 @@ function resolveEvents(decl: PackSource, report: Report): ReadonlyMap<EventTypeI
       if (!fields.has(field)) report(`${path}.key[${k}]`, `${name} has no field "${field}"`);
     });
     if (e.partitionKey !== undefined && !fields.has(e.partitionKey)) report(`${path}.partitionKey`, `${name} has no field "${e.partitionKey}"`);
+    if (e.versions !== undefined && (e.key ?? []).length === 0) report(`${path}.key`, `${name} declares versions, so it needs a key; an upcast keeps its input's idempotency key only through the key fields`);
     const version = e.version ?? 1;
     if (e.version !== undefined) integer(report, `${path}.version`, e.version, 1);
     checkColor(report, `${path}.color`, e.color);
@@ -357,7 +358,8 @@ function resolveVersions(
   for (const [label, declared] of Object.entries(older)) {
     const vp = `${path}.versions.${label}`;
     const version = Number(label);
-    if (!Number.isInteger(version) || version < 1 || version >= current) {
+    // One spelling per number, so "01" cannot overwrite "1".
+    if (String(version) !== label || !Number.isInteger(version) || version < 1 || version >= current) {
       report(vp, `version ${label} must be a whole number from 1 to ${current - 1}, below the current version ${current}`);
       continue;
     }
@@ -521,12 +523,16 @@ function resolveMachine(
     if (join !== null && r.where !== undefined) report(`${rp}.where`, "a join recipe cannot have a where: it pairs every event of both types");
     // A join copies from the consumed event, and from the joined one for fields the consumed event lacks.
     // Either may be any version: an old consumer may copy a field only an older version has, and the machine checks each event's own version at run time.
+    // So the joined type also supplies a field whenever some version of the consumed type lacks it, and each source must match the product.
     const joinedType = join === null ? undefined : events.get(join.type);
-    const sourceOf = (field: string): { readonly name: string; readonly type: FieldType } | undefined => {
+    const sourcesOf = (field: string): readonly { readonly name: string; readonly type: FieldType }[] => {
       const own = consumed?.anyVersionFields.get(field);
-      if (own !== undefined) return { name: r.consume, type: own };
       const other = joinedType?.anyVersionFields.get(field);
-      return other === undefined || join === null ? undefined : { name: join.type, type: other };
+      const ownInEvery = consumed !== undefined && [...consumed.versions.values()].every((fields) => fields.has(field));
+      return [
+        ...(own === undefined ? [] : [{ name: r.consume, type: own }]),
+        ...(other === undefined || join === null || ownInEvery ? [] : [{ name: join.type, type: other }]),
+      ];
     };
     const emit = r.emit.map((e, j): Emit => {
       const ep = `${rp}.emit[${j}]`;
@@ -541,11 +547,13 @@ function resolveMachine(
       if (produced !== undefined && consumed !== undefined) {
         const sources = join === null ? r.consume : `${r.consume} or ${join.type}`;
         copy.forEach((field, c) => {
-          const from = sourceOf(field);
+          const from = sourcesOf(field);
           const to = produced.fields.get(field);
-          if (from === undefined) report(`${ep}.copy[${c}]`, `${sources} has no field "${field}"`);
+          if (from.length === 0) report(`${ep}.copy[${c}]`, `${sources} has no field "${field}"`);
           else if (to === undefined) report(`${ep}.copy[${c}]`, `${e.produce} has no field "${field}"`);
-          else if (!sameType(from.type, to)) report(`${ep}.copy[${c}]`, `"${field}" is ${describeType(from.type)} on ${from.name} but ${describeType(to)} on ${e.produce}`);
+          else
+            for (const source of from)
+              if (!sameType(source.type, to)) report(`${ep}.copy[${c}]`, `"${field}" is ${describeType(source.type)} on ${source.name} but ${describeType(to)} on ${e.produce}`);
         });
         for (const [field, value] of Object.entries(set)) {
           const type = produced.fields.get(field);
@@ -560,6 +568,14 @@ function resolveMachine(
     const where = r.where === undefined ? null : predicate(report, `${rp}.where`, r.where, consumed?.anyVersionFields ?? null, r.consume);
     return { index: i, consume: EventTypeId(r.consume), where, join, ticks: r.ticks, emit };
   });
+  // The first matching recipe takes an event. When an earlier recipe takes every event of one of a join's two types, that join never pairs.
+  for (const r of recipes) {
+    if (r.join === null) continue;
+    for (const type of [r.consume, r.join.type]) {
+      const first = recipes.slice(0, r.index).find((e) => e.join?.type === type || (e.consume === type && e.where === null));
+      if (first !== undefined) report(`${path}.recipes[${r.index}]`, `recipes[${first.index}] takes every ${type} first, so this join never gets one`);
+    }
+  }
 
   const f = k.failures;
   integer(report, `${path}.failures.maxAttempts`, f.maxAttempts, 1);

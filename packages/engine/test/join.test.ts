@@ -1,4 +1,4 @@
-import { Effect, Exit } from "effect";
+import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { createSim, loadPack, type Sim } from "../src/index.js";
 import { defineCatalog, definePack, type ScenarioDecl } from "../src/pack/authoring.js";
@@ -347,7 +347,7 @@ describe("loading a join", () => {
     Settlement: { doc: "", fields: { paymentId: "string", settled: "number", amount: "string" } },
     Reconciled: { doc: "", fields: { paymentId: "string", settled: "number" } },
   };
-  const issues = (recipe: Record<string, unknown>, eventOverrides: Record<string, unknown> = {}) => {
+  const issues = (recipe: Record<string, unknown>, eventOverrides: Record<string, unknown> = {}, later: readonly Record<string, unknown>[] = []) => {
     const decl = {
       id: "bad",
       title: "",
@@ -370,6 +370,7 @@ describe("loading a join", () => {
                 emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "settled"] }],
                 ...recipe,
               },
+              ...later,
             ],
             unmatched: "refuse",
             failures: { maxAttempts: 1, exhausted: "drop" },
@@ -381,8 +382,8 @@ describe("loading a join", () => {
         { id: "l", title: "", brief: "", seed: 1, maxTicks: 10, map: ["MK"], legend: { M: { kind: "M", facing: "east" }, K: { kind: "K", facing: "east" } }, unlocked: ["belt"], goals: [{ deliver: 1 }], solution: nothing(["MK"]) },
       ],
     };
-    const exit = Effect.runSyncExit(Effect.flip(loadPack(decl)));
-    return Exit.isSuccess(exit) ? exit.value.issues.map((i) => `${i.path}: ${i.message}`) : [];
+    // A defect in the loader throws here instead of reading as a clean load.
+    return Effect.runSync(Effect.match(loadPack(decl), { onFailure: (e) => e.issues.map((i) => `${i.path}: ${i.message}`), onSuccess: () => [] }));
   };
   const at = "catalog.kinds.M.recipes[0]";
 
@@ -412,15 +413,58 @@ describe("loading a join", () => {
 
   it("checks a join's copy against every version of both types", () => {
     const fee = {
-      Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, versions: { 1: { paymentId: "string", settled: "number", fee: "number" } } },
+      Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, key: ["paymentId"], versions: { 1: { paymentId: "string", settled: "number", fee: "number" } } },
       Reconciled: { doc: "", fields: { paymentId: "string", settled: "number", fee: "number" } },
     };
     expect(issues({ emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "settled", "fee"] }] }, fee)).toEqual([]);
   });
 
   it("rejects a version of either type without the join field", () => {
-    const old = { Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, versions: { 1: { settled: "number" } } } };
+    const old = { Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, key: ["settled"], versions: { 1: { settled: "number" } } } };
     expect(issues({}, old)).toEqual([`${at}.join.on: Settlement v1 has no field "paymentId"; every version of a joined type needs the join field`]);
+  });
+
+  it("checks the joined type's copy when some version of the consumed type lacks the field", () => {
+    const fee = {
+      Capture: { doc: "", version: 2, fields: { paymentId: "string", amount: "number" }, key: ["paymentId"], versions: { 1: { paymentId: "string", amount: "number", fee: "number" } } },
+      Settlement: { doc: "", fields: { paymentId: "string", settled: "number", fee: "string" } },
+      Reconciled: { doc: "", fields: { paymentId: "string", settled: "number", fee: "number" } },
+    };
+    expect(issues({ emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "settled", "fee"] }] }, fee)).toEqual([
+      `${at}.emit[0].copy[2]: "fee" is string on Settlement but number on Reconciled`,
+    ]);
+  });
+
+  describe("beside other recipes", () => {
+    const more = { Refund: { doc: "", fields: { paymentId: "string", settled: "number" } }, Chargeback: { doc: "", fields: { paymentId: "string", settled: "number" } } };
+    const joining = (consume: string, type: string) => ({
+      consume,
+      join: { type, on: "paymentId", within: 5, expired: "drop" },
+      ticks: 1,
+      emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "settled"] }],
+    });
+    const second = "catalog.kinds.M.recipes[1]";
+
+    it("rejects a join whose partner type an earlier join takes", () => {
+      expect(issues({}, more, [joining("Refund", "Settlement")])).toEqual([`${second}: recipes[0] takes every Settlement first, so this join never gets one`]);
+    });
+
+    it("rejects a join that consumes a type an earlier join takes", () => {
+      expect(issues({}, more, [joining("Settlement", "Refund")])).toEqual([`${second}: recipes[0] takes every Settlement first, so this join never gets one`]);
+    });
+
+    it("rejects a join behind a recipe that consumes every event of one of its types", () => {
+      const plain = { consume: "Refund", ticks: 1, emit: [{ forward: "out" }] };
+      expect(issues({}, more, [plain, joining("Refund", "Chargeback")])).toEqual([
+        `catalog.kinds.M.recipes[2]: recipes[1] takes every Refund first, so this join never gets one`,
+      ]);
+    });
+
+    it("loads joins over different types, and a join behind a recipe with a where", () => {
+      expect(issues({}, more, [joining("Refund", "Chargeback")])).toEqual([]);
+      const some = { consume: "Refund", where: { field: "settled", above: 1 }, ticks: 1, emit: [{ forward: "out" }] };
+      expect(issues({}, more, [some, joining("Refund", "Chargeback")])).toEqual([]);
+    });
   });
 });
 
@@ -428,8 +472,8 @@ describe("loading a join", () => {
 const versionedCatalog = defineCatalog({
   belt,
   events: {
-    Capture: { doc: "", version: 2, fields: { paymentId: "string", amount: "number" }, versions: { 1: { paymentId: "string", amount: "number", fee: "number" } } },
-    Settlement: { doc: "", version: 2, fields: { paymentId: "string", fee: "number" }, versions: { 1: { paymentId: "string" } } },
+    Capture: { doc: "", version: 2, fields: { paymentId: "string", amount: "number" }, key: ["paymentId"], versions: { 1: { paymentId: "string", amount: "number", fee: "number" } } },
+    Settlement: { doc: "", version: 2, fields: { paymentId: "string", fee: "number" }, key: ["paymentId"], versions: { 1: { paymentId: "string" } } },
     Reconciled: { doc: "", fields: { paymentId: "string", amount: "number", fee: "number" }, key: ["paymentId"] },
   },
   kinds: {
@@ -519,6 +563,81 @@ describe("a join over schema versions", () => {
       ["Capture", "b-1"],
       ["Settlement", "b-1"],
     ]);
+  });
+});
+
+// The product is the joined type, with the joined line's key and a field only that line has. `constructor` is also an Object.prototype member.
+const enrichCatalog = defineCatalog({
+  belt,
+  events: {
+    Capture: { doc: "", fields: { paymentId: "string" } },
+    Settlement: { doc: "", fields: { paymentId: "string", constructor: "string" }, key: ["paymentId"] },
+  },
+  kinds: {
+    Batch: {
+      archetype: "source",
+      title: "Batch",
+      doc: "",
+      whenBlocked: "wait",
+      emits: [
+        { type: "Capture", every: 1, count: 1, payloads: [{ values: { paymentId: { seq: "a-" } } }] },
+        { type: "Settlement", every: 1, count: 1, payloads: [{ values: { paymentId: { seq: "a-" }, constructor: "bank" } }] },
+      ],
+    },
+    Matcher: {
+      archetype: "machine",
+      title: "Matcher",
+      doc: "",
+      outputs: { out: "front", exceptions: "right" },
+      workers: 1,
+      recipes: [
+        {
+          consume: "Capture",
+          join: { type: "Settlement", on: "paymentId", within: 40, expired: { route: "exceptions" } },
+          ticks: 1,
+          emit: [{ port: "out", produce: "Settlement", copy: ["paymentId", "constructor"] }],
+        },
+      ],
+      unmatched: "refuse",
+      failures: { maxAttempts: 1, exhausted: { route: "exceptions" } },
+    },
+    Ledger: { archetype: "sink", title: "Ledger", doc: "", accepts: ["Settlement"], ticksPerEvent: 1, role: { kind: "external", dedupe: "idempotencyKey" } },
+    Exceptions: { archetype: "sink", title: "Exceptions", doc: "", ticksPerEvent: 1, role: { kind: "deadLetter" } },
+  },
+});
+
+describe("a join that produces its partner's type", () => {
+  const sim = play(
+    load(
+      definePack({
+        id: "join-enrich",
+        title: "",
+        doc: "",
+        catalog: enrichCatalog,
+        scenarios: [
+          {
+            id: "enrich",
+            title: "",
+            brief: "",
+            seed: 1,
+            maxTicks: 100,
+            map: oneFeed,
+            legend: { S: { kind: "Batch", facing: "east" }, M: { kind: "Matcher", facing: "east" }, L: { kind: "Ledger", facing: "east" }, X: { kind: "Exceptions", facing: "south" } },
+            unlocked: ["belt"],
+            goals: [{ deliver: 1, type: "Settlement", at: "Ledger" }],
+            solution: nothing(oneFeed),
+          },
+        ],
+      }),
+    ),
+  );
+
+  it("copies a field only the partner owns", () => {
+    expect(reconciled(sim).map((e) => e.payload)).toEqual([{ paymentId: "a-1", constructor: "bank" }]);
+  });
+
+  it("is not a redelivery of the partner whose key it repeats", () => {
+    expect(sim.duplicates.size).toBe(0);
   });
 });
 
