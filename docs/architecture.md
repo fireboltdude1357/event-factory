@@ -55,6 +55,12 @@ No roll names a position or an entity id. Moving a building or adding a belt cha
 
 Entity ids are minted in placement order, and map order is ascending id order, so phase 1 visits buildings in the same order on every replay.
 
+## Schema failures and duplicates
+
+A machine checks the consumed event's payload against the fields its recipe copies before it rolls any fault. A payload holds exactly its own version's fields, so a missing field means the event's version cannot feed this recipe. The attempt fails with `reason: "schema"`, skips retries and goes to `exhausted`. `FailCause` in `telemetry.ts` keeps schema failures apart from fault failures, so a breaker can leave them uncounted (decision D9 in `docs/plans/2026-12-10-event-factory-v2.md`).
+
+A new event's parcel is drawn as a duplicate when an earlier event has the same idempotency key and is not one of its ancestors (`redoesEarlierEvent` in `event-log.ts`). A retry after an `afterEffect` fault is a duplicate. An upcaster's output, whose parent has the same key, is not.
+
 ## Outcomes
 
 A violated constraint loses at once. Constraints are monotone counts, so that is final. A win needs every goal met and a settled factory: every finite source has emitted its count and no parcel is live. A factory that never settles is decided at `maxTicks`.
