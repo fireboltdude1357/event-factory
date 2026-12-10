@@ -26,6 +26,7 @@ const dropWords: Record<DropReason, string> = {
   noSubscribers: "no subscriber was linked",
   unmatched: "no recipe matched it",
   exhausted: "its retries ran out",
+  expired: "its partner never came",
   removed: "what held it was removed",
 }
 
@@ -118,6 +119,10 @@ function describe(t: Telemetry, nameOf: (entity: EntityId) => string, ofEvent: (
       return { tone: "warn", who: nameOf(t.entity), verb: "saw", event: ofEvent(t.event), tail: "out of order" }
     case "keyOutOfOrder":
       return { tone: "warn", who: nameOf(t.entity), verb: "saw", event: ofEvent(t.event), tail: "out of order for its key" }
+    case "joined":
+      return { tone: "info", who: nameOf(t.entity), verb: "matched", event: ofEvent(t.event), tail: "with its partner" }
+    case "expired":
+      return { tone: "warn", who: nameOf(t.entity), verb: "gave up on", event: ofEvent(t.event), tail: "its window ran out" }
     case "stalled":
       return { tone: "warn", who: nameOf(t.entity), verb: "stalled", event: null, tail: "nowhere to hand off" }
     case "unstalled":

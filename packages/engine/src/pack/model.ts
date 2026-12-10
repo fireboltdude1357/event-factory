@@ -60,11 +60,24 @@ export type Emit =
       readonly set: Payload;
     };
 
-/** `index` is stable within its kind and feeds idempotency keys. */
+/**
+ * A windowed join: each consumed event waits for an event of `type` with the
+ * same `on` value, for at most `within` ticks. A half whose window runs out
+ * leaves through `expired`.
+ */
+export interface Join {
+  readonly type: EventTypeId;
+  readonly on: string;
+  readonly within: number;
+  readonly expired: Disposal;
+}
+
+/** `index` is stable within its kind and feeds idempotency keys. A join recipe has no `where` and only produces. */
 export interface Recipe {
   readonly index: number;
   readonly consume: EventTypeId;
   readonly where: Predicate | null;
+  readonly join: Join | null;
   readonly ticks: number;
   readonly emit: readonly Emit[];
 }

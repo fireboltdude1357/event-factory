@@ -16,6 +16,8 @@ const labels: Partial<Record<FxKind, { readonly text: string; readonly color: st
   duplicateIgnored: { text: "dupe skipped", color: "#4aa3ff" },
   outOfOrder: { text: "out of order", color: warn },
   keyOutOfOrder: { text: "key out of order", color: warn },
+  joined: { text: "matched", color: calm },
+  expired: { text: "timed out", color: warn },
 }
 
 export function effects(ctx: CanvasRenderingContext2D, fx: readonly Fx[], c: number) {
@@ -104,6 +106,20 @@ export function effects(ctx: CanvasRenderingContext2D, fx: readonly Fx[], c: num
         swap(ctx, cx, cy - c * 0.05, c, f.t)
         ctx.globalAlpha = 1
         break
+      case "joined": {
+        // Two halves slide together into one.
+        const gap = c * 0.22 * (1 - easeOut(Math.min(1, f.t * 2)))
+        ctx.globalAlpha = Math.min(1, fade * 2.5)
+        token(ctx, cx - gap, cy - c * 0.12, c * 0.8, f.color || calm, 1)
+        token(ctx, cx + gap, cy - c * 0.12, c * 0.8, f.color || calm, 1)
+        ctx.globalAlpha = 1
+        break
+      }
+      case "expired":
+        ctx.globalAlpha = Math.min(1, fade * 2)
+        clock(ctx, cx, cy - c * 0.08, c * 0.2, f.t)
+        ctx.globalAlpha = 1
+        break
       case "placed":
         if (f.t > 0.25) puffs(ctx, cx, cy + c * 0.38, c, { ...f, t: (f.t - 0.25) / 0.75 }, 4, 0)
         break
@@ -157,6 +173,28 @@ function comic(ctx: CanvasRenderingContext2D, text: string, x: number, y: number
   ctx.fillStyle = color
   ctx.fillText(text, x, y)
   ctx.globalAlpha = 1
+}
+
+/** A clock face whose hand sweeps round once: a window that ran out. */
+function clock(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, t: number) {
+  ctx.fillStyle = white
+  ctx.strokeStyle = ink
+  ctx.lineWidth = Math.max(1.5, r * 0.18)
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.stroke()
+  const a = -Math.PI / 2 + Math.PI * 2 * easeOut(Math.min(1, t * 1.5))
+  ctx.lineCap = "round"
+  ctx.strokeStyle = warn
+  ctx.beginPath()
+  line(ctx, x, y, x + Math.cos(a) * r * 0.75, y + Math.sin(a) * r * 0.75)
+  ctx.stroke()
+  ctx.strokeStyle = ink
+  ctx.beginPath()
+  line(ctx, x, y, x, y - r * 0.5)
+  ctx.stroke()
+  ctx.lineCap = "butt"
 }
 
 /** Little cartoon smoke puffs. `rise` is -1 to drift up, 0 to spread sideways. */

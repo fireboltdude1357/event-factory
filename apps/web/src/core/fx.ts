@@ -26,6 +26,8 @@ const durations: Record<FxKind, number> = {
   duplicateIgnored: 900,
   outOfOrder: 900,
   keyOutOfOrder: 900,
+  joined: 600,
+  expired: 800,
   placed: 260,
   removed: 300,
   rejected: 350,

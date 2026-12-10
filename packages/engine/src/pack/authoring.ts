@@ -194,25 +194,39 @@ type CopyableField<From extends FieldDecls, To extends FieldDecls> = {
 
 type Disposal<P extends string> = "drop" | { readonly route: P };
 
-type Emit<Es extends EventDecls, In extends EventName<Es>, P extends string> =
-  | { readonly forward: P }
-  | {
-      [Out in EventName<Es>]: {
-        readonly port: P;
-        readonly produce: Out;
-        /** Fields copied from the consumed event. Must exist on both with the same type (checked by CheckKinds). */
-        readonly copy?: readonly (FieldName<Es[Out]> & keyof AnyVersionFields<Es[In]>)[];
-        readonly set?: Partial<Payload<Es[Out]>>;
-      };
-    }[EventName<Es>];
+type Produce<Es extends EventDecls, P extends string> = {
+  [Out in EventName<Es>]: {
+    readonly port: P;
+    readonly produce: Out;
+    /** Fields copied from the consumed event, or from a join's other event. Must exist with the same type (checked by CheckKinds). */
+    readonly copy?: readonly FieldName<Es[Out]>[];
+    readonly set?: Partial<Payload<Es[Out]>>;
+  };
+}[EventName<Es>];
+
+type Emit<Es extends EventDecls, P extends string> = { readonly forward: P } | Produce<Es, P>;
+
+/**
+ * Pairs each consumed event with an event of `type` that has the same `on`
+ * value. A half waits at most `within` ticks, then leaves through `expired`.
+ */
+export interface JoinDecl<T extends string, F extends string, P extends string> {
+  readonly type: T;
+  /** A field both events have, with the same type. */
+  readonly on: F;
+  readonly within: number;
+  readonly expired: Disposal<P>;
+}
 
 type Recipe<Es extends EventDecls, P extends string> = {
   [T in EventName<Es>]: {
     readonly consume: T;
     readonly where?: Where<Es[T]>;
+    /** A windowed join. A join recipe has no `where`, and its emits only produce. */
+    readonly join?: JoinDecl<EventName<Es>, string, P>;
     /** Work time. 0 makes the machine a router or filter. */
     readonly ticks: number;
-    readonly emit: readonly Emit<Es, T, P>[];
+    readonly emit: readonly Emit<Es, P>[];
   };
 }[EventName<Es>];
 
@@ -264,24 +278,39 @@ type CheckKinds<Es extends EventDecls, Ks> = {
 };
 
 type CheckRecipes<Es extends EventDecls, P extends string, Rs> = {
-  readonly [I in keyof Rs]: Rs[I] extends { readonly consume: infer In extends EventName<Es>; readonly emit: infer Em }
+  readonly [I in keyof Rs]: Rs[I] extends {
+    readonly consume: infer In extends EventName<Es>;
+    readonly join: { readonly type: infer J extends EventName<Es> };
+    readonly emit: infer Em;
+  }
     ? {
         readonly consume: In;
-        readonly where?: Where<Es[In]>;
+        readonly where?: never;
+        readonly join: JoinDecl<Exclude<J, In>, CopyableField<Es[In]["fields"], Es[J]["fields"]>, P>;
         readonly ticks: number;
-        readonly emit: { readonly [J in keyof Em]: CheckEmit<Es, In, P, Em[J]> };
+        readonly emit: { readonly [K in keyof Em]: CheckEmit<Es, Joined<Es[In], Es[J]>, P, Em[K], Produce<Es, P>> };
       }
-    : Recipe<Es, P>;
+    : Rs[I] extends { readonly consume: infer In extends EventName<Es>; readonly emit: infer Em }
+      ? {
+          readonly consume: In;
+          readonly where?: Where<Es[In]>;
+          readonly ticks: number;
+          readonly emit: { readonly [J in keyof Em]: CheckEmit<Es, AnyVersionFields<Es[In]>, P, Em[J], Emit<Es, P>> };
+        }
+      : Recipe<Es, P>;
 };
 
-type CheckEmit<Es extends EventDecls, In extends EventName<Es>, P extends string, E> = E extends { readonly produce: infer Out extends EventName<Es> }
+/** What a join's `copy` reads: the consumed event's fields, then the joined event's for the names the consumed event lacks, each over all its versions. */
+type Joined<In extends EventDecl, J extends EventDecl> = AnyVersionFields<In> & Omit<AnyVersionFields<J>, keyof AnyVersionFields<In>>;
+
+type CheckEmit<Es extends EventDecls, From extends FieldDecls, P extends string, E, Else> = E extends { readonly produce: infer Out extends EventName<Es> }
   ? {
       readonly port: P;
       readonly produce: Out;
-      // From any version of the consumed event, to the produced event at the version it is stamped with.
-      readonly copy?: readonly CopyableField<AnyVersionFields<Es[In]>, Es[Out]["fields"]>[];
+      // From any version of the consumed event (and of a join's other event), to the produced event at the version it is stamped with.
+      readonly copy?: readonly CopyableField<From, Es[Out]["fields"]>[];
     } & CoveringSet<Es[Out], Exclude<FieldName<Es[Out]>, CopiedField<E> | SetField<E>>>
-  : Emit<Es, In, P>;
+  : Else;
 
 type CopiedField<E> = E extends { readonly copy: readonly (infer F)[] } ? F : never;
 type SetField<E> = E extends { readonly set: infer S } ? RequiredKey<S> : never;

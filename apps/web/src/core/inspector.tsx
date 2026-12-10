@@ -139,6 +139,18 @@ function TraceView({ trace, pack, onInspect }: { readonly trace: Trace; readonly
         </ol>
       </Section>
 
+      {trace.joined.length > 0 && (
+        <Section title="Joined with">
+          <ol className="space-y-1">
+            {trace.joined.map((e) => (
+              <li key={e.id}>
+                <EventRow event={e} pack={pack} onInspect={onInspect} current={false} />
+              </li>
+            ))}
+          </ol>
+        </Section>
+      )}
+
       <Section title="Led to">
         {trace.descendants.length === 0 ? (
           <p className="text-sm text-dim">Nothing yet.</p>
@@ -254,7 +266,7 @@ function EntityLink({ id, onInspect }: { readonly id: EntityId; readonly onInspe
 }
 
 const alarming = new Set<Telemetry["tag"]>(["failed", "dropped", "duplicateApplied"])
-const warning = new Set<Telemetry["tag"]>(["retrying", "deadLettered", "duplicateIgnored", "outOfOrder", "keyOutOfOrder", "stalled"])
+const warning = new Set<Telemetry["tag"]>(["retrying", "deadLettered", "duplicateIgnored", "outOfOrder", "keyOutOfOrder", "stalled", "expired"])
 
 function TelemetryLine({ t, pack, onInspect }: { readonly t: Telemetry; readonly pack: Pack; readonly onInspect: Inspect }) {
   const at = "entity" in t ? <EntityLink id={t.entity} onInspect={onInspect} /> : null
@@ -311,6 +323,14 @@ function TelemetryLine({ t, pack, onInspect }: { readonly t: Telemetry; readonly
           arrived out of order for its partition key at {at} (seq {t.seq} after {t.expectedAfter})
         </>
       )
+    case "joined":
+      return (
+        <>
+          <EventLink id={t.event} pack={pack} onInspect={onInspect} /> matched with <EventLink id={t.partner} pack={pack} onInspect={onInspect} /> at {at}
+        </>
+      )
+    case "expired":
+      return <>waited out its window at {at} without a partner</>
     case "stalled":
       return <>{at} stalled</>
     case "unstalled":
@@ -334,5 +354,6 @@ const dropReasons: Record<Extract<Telemetry, { tag: "dropped" }>["reason"], stri
   noSubscribers: "the topic had no subscribers",
   unmatched: "no handler recipe matched it",
   exhausted: "it ran out of retries",
+  expired: "its join window ran out before its partner arrived",
   removed: "its building or belt was removed",
 }

@@ -24,6 +24,7 @@ import {
   type FieldValue,
   type Goal,
   type Hint,
+  type Join,
   type Kind,
   type MachineKind,
   type Pack,
@@ -126,6 +127,7 @@ const MachineSchema = Schema.Struct({
     Schema.Struct({
       consume: Schema.String,
       where: Schema.optionalKey(WhereSchema),
+      join: Schema.optionalKey(Schema.Struct({ type: Schema.String, on: Schema.String, within: Schema.Number, expired: DisposalSchema })),
       ticks: Schema.Number,
       emit: Schema.Array(
         Schema.Union([
@@ -515,21 +517,41 @@ function resolveMachine(
     const rp = `${path}.recipes[${i}]`;
     const consumed = eventAt(events, report, `${rp}.consume`, r.consume);
     integer(report, `${rp}.ticks`, r.ticks, 0);
+    const join = r.join === undefined ? null : resolveJoin(r.join, `${rp}.join`, r.consume, consumed, events, disposal, report);
+    if (join !== null && r.where !== undefined) report(`${rp}.where`, "a join recipe cannot have a where: it pairs every event of both types");
+    // A join copies from the consumed event, and from the joined one for fields the consumed event lacks.
+    // Either may be any version: an old consumer may copy a field only an older version has, and the machine checks each event's own version at run time.
+    // So the joined type also supplies a field whenever some version of the consumed type lacks it, and each source must match the product.
+    const joinedType = join === null ? undefined : events.get(join.type);
+    const sourcesOf = (field: string): readonly { readonly name: string; readonly type: FieldType }[] => {
+      const own = consumed?.anyVersionFields.get(field);
+      const other = joinedType?.anyVersionFields.get(field);
+      const ownInEvery = consumed !== undefined && [...consumed.versions.values()].every((fields) => fields.has(field));
+      return [
+        ...(own === undefined ? [] : [{ name: r.consume, type: own }]),
+        ...(other === undefined || join === null || ownInEvery ? [] : [{ name: join.type, type: other }]),
+      ];
+    };
     const emit = r.emit.map((e, j): Emit => {
       const ep = `${rp}.emit[${j}]`;
-      if ("forward" in e) return { kind: "forward", port: portAt(`${ep}.forward`, e.forward) };
+      if ("forward" in e) {
+        if (join !== null) report(`${ep}.forward`, "a join recipe only produces: it has two inputs, so there is no one event to forward");
+        return { kind: "forward", port: portAt(`${ep}.forward`, e.forward) };
+      }
       const port = portAt(`${ep}.port`, e.port);
       const produced = eventAt(events, report, `${ep}.produce`, e.produce);
       const copy = e.copy ?? [];
       const set = definedEntries(e.set ?? {});
       if (produced !== undefined && consumed !== undefined) {
+        const sources = join === null ? r.consume : `${r.consume} or ${join.type}`;
         copy.forEach((field, c) => {
-          // An old consumer may copy a field only an older version has. The machine checks the event's own version at run time.
-          const from = consumed.anyVersionFields.get(field);
+          const from = sourcesOf(field);
           const to = produced.fields.get(field);
-          if (from === undefined) report(`${ep}.copy[${c}]`, `${r.consume} has no field "${field}"`);
+          if (from.length === 0) report(`${ep}.copy[${c}]`, `${sources} has no field "${field}"`);
           else if (to === undefined) report(`${ep}.copy[${c}]`, `${e.produce} has no field "${field}"`);
-          else if (!sameType(from, to)) report(`${ep}.copy[${c}]`, `"${field}" is ${describeType(from)} on ${r.consume} but ${describeType(to)} on ${e.produce}`);
+          else
+            for (const source of from)
+              if (!sameType(source.type, to)) report(`${ep}.copy[${c}]`, `"${field}" is ${describeType(source.type)} on ${source.name} but ${describeType(to)} on ${e.produce}`);
         });
         for (const [field, value] of Object.entries(set)) {
           const type = produced.fields.get(field);
@@ -542,8 +564,19 @@ function resolveMachine(
       return { kind: "produce", port, type: EventTypeId(e.produce), copy, set };
     });
     const where = r.where === undefined ? null : predicate(report, `${rp}.where`, r.where, consumed?.anyVersionFields ?? null, r.consume);
-    return { index: i, consume: EventTypeId(r.consume), where, ticks: r.ticks, emit };
+    return { index: i, consume: EventTypeId(r.consume), where, join, ticks: r.ticks, emit };
   });
+  // The first matching recipe takes an event, and a join takes every event of both its types.
+  // A join behind a recipe that takes every event of one of its types never pairs, and a recipe behind a join that takes its type never runs.
+  for (const r of recipes) {
+    for (const type of r.join === null ? [r.consume] : [r.consume, r.join.type]) {
+      const first = recipes
+        .slice(0, r.index)
+        .find((e) => (r.join !== null || e.join !== null) && (e.join?.type === type || (e.consume === type && e.where === null)));
+      if (first !== undefined)
+        report(`${path}.recipes[${r.index}]`, `recipes[${first.index}] takes every ${type} first, so this ${r.join === null ? "recipe never runs" : "join never gets one"}`);
+    }
+  }
 
   const f = k.failures;
   integer(report, `${path}.failures.maxAttempts`, f.maxAttempts, 1);
@@ -564,6 +597,35 @@ function resolveMachine(
     unmatched: k.unmatched === "refuse" ? { kind: "refuse" } : disposal(`${path}.unmatched`, k.unmatched),
     failures: { maxAttempts: f.maxAttempts, backoff, exhausted: disposal(`${path}.failures.exhausted`, f.exhausted) },
   };
+}
+
+type JoinSource = NonNullable<MachineSource["recipes"][number]["join"]>;
+
+function resolveJoin(
+  j: JoinSource,
+  path: string,
+  consumeName: string,
+  consumed: EventType | undefined,
+  events: ReadonlyMap<EventTypeId, EventType>,
+  disposal: (at: string, d: "drop" | { readonly route: string }) => Disposal,
+  report: Report,
+): Join {
+  const joined = eventAt(events, report, `${path}.type`, j.type);
+  if (j.type === consumeName) report(`${path}.type`, `a join pairs two different event types; "${j.type}" is also what the recipe consumes`);
+  const mine = consumed?.fields.get(j.on);
+  const theirs = joined?.fields.get(j.on);
+  if (consumed !== undefined && mine === undefined) report(`${path}.on`, `${consumeName} has no field "${j.on}"`);
+  if (joined !== undefined && theirs === undefined) report(`${path}.on`, `${j.type} has no field "${j.on}"`);
+  if (mine !== undefined && theirs !== undefined && !sameType(mine, theirs))
+    report(`${path}.on`, `"${j.on}" is ${describeType(mine)} on ${consumeName} but ${describeType(theirs)} on ${j.type}`);
+  // A half reads its join value from its own version, so an old version without the field could never pair.
+  for (const [name, type] of [[consumeName, consumed], [j.type, joined]] as const) {
+    if (type === undefined || !type.fields.has(j.on)) continue;
+    for (const [version, fields] of type.versions)
+      if (!fields.has(j.on)) report(`${path}.on`, `${name} v${version} has no field "${j.on}"; every version of a joined type needs the join field`);
+  }
+  integer(report, `${path}.within`, j.within, 1);
+  return { type: EventTypeId(j.type), on: j.on, within: j.within, expired: disposal(`${path}.expired`, j.expired) };
 }
 
 function resolveScenario(

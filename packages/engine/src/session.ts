@@ -70,6 +70,8 @@ export interface RenderFrame {
      * buffered parcels belong to it. Null for everything else.
      */
     readonly partitions: readonly { readonly owner: Facing | null; readonly held: number }[] | null;
+    /** A join's halves waiting for their partner, oldest first, with the share of each window still left (1 to 0). Empty for everything else. */
+    readonly waiting: readonly { readonly event: EventId; readonly typeIndex: number; readonly color: string; readonly left: number }[];
   }[];
   readonly belts: readonly { readonly entity: EntityId; readonly at: Point; readonly facing: Facing; readonly locked: boolean }[];
   /**
@@ -148,7 +150,21 @@ export interface SessionOptions {
 /** Most ticks one frame may run. A slow frame skips time instead of spiralling. */
 const maxTicksPerFrame = 8;
 const flashTicks = 8;
-const flashTags = ["emitted", "produced", "failed", "retrying", "dropped", "deadLettered", "delivered", "duplicateApplied", "duplicateIgnored", "outOfOrder", "keyOutOfOrder"] as const satisfies readonly TelemetryTag[];
+const flashTags = [
+  "emitted",
+  "produced",
+  "failed",
+  "retrying",
+  "dropped",
+  "deadLettered",
+  "delivered",
+  "duplicateApplied",
+  "duplicateIgnored",
+  "outOfOrder",
+  "keyOutOfOrder",
+  "joined",
+  "expired",
+] as const satisfies readonly TelemetryTag[];
 
 /** Telemetry the map flashes. The canvas maps each one to a color. */
 export type FlashTag = (typeof flashTags)[number];
@@ -412,6 +428,19 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
           })),
           ...progress(kind, entity, sim.tick + fraction),
           partitions: partitionLanes(entity, sim.layout.topology.linkedSides.get(placed.entity) ?? [], placed.facing),
+          waiting:
+            kind.archetype === "machine" && entity?.archetype === "machine"
+              ? entity.state.window.map((half) => {
+                  const type = sim.log.get(half.parcel.event).type;
+                  const span = (kind.recipes[half.recipe]?.join?.within ?? 0) + 1;
+                  return {
+                    event: half.parcel.event,
+                    typeIndex: typeOrder.get(type) ?? 0,
+                    color: pack.events.get(type)?.color ?? "#888888",
+                    left: share((half.expiresAt - sim.tick - fraction) / span),
+                  };
+                })
+              : [],
         });
       }
 

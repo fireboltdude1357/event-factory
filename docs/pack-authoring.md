@@ -43,11 +43,12 @@ Every building is one of four archetypes. Everything else is configuration of on
 | Upcaster | A machine recipe that consumes the old version with `where: { version: 1 }` and produces the same event type, with `set` filling the new fields. |
 | Content-based router, filter | `machine` whose recipes have `ticks: 0` and only `forward` emits, picked by `where`. The inspector calls it "Router". |
 | Retry policy | `machine.failures`: `maxAttempts`, `backoff`, and `exhausted`. |
+| Reconciliation, matching a record from one stream with its partner from another | `machine` with a recipe that `consume`s one type and declares a `join` on the other, keyed by the shared id. Route `expired` to an exceptions sink. See [Joins](#joins). |
 | Timeouts, poison messages, crashes after a write | Scenario `faults`, not kinds. See [Faults](#faults). |
 
 A kind describes code. One kind behaves the same in every level. If your company has "PaymentService with retries" and "PaymentService without", declare two kinds.
 
-Not modeled: joins or aggregation across events, and a field whose type changes between versions (a field keeps one type in every version).
+Not modeled: aggregation across events, and a field whose type changes between versions (a field keeps one type in every version).
 
 ## Events
 
@@ -146,6 +147,37 @@ PaymentService: {
 - `failures.maxAttempts` counts the first try. `backoff` is `{ fixed: n }` or `{ doubling: n }` ticks (n, 2n, 4n...), and a worker stays busy while it waits. When attempts run out, `exhausted` drops the event or routes it to a port. If that port has nothing linked, the machine stalls.
 - `where` is plain data: `{ field, is }`, `{ field, oneOf }`, `{ field, above, below }` for numbers (at least one bound, both exclusive, and `above` less than `below`), `{ version }` with a whole version number, and `{ all }`, `{ any }`, `{ not }`.
 
+### Joins
+
+A recipe with `join` pairs two event types, as reconciliation does.
+
+```ts
+Reconciler: {
+  archetype: "machine", title: "Reconciler", doc: "...",
+  outputs: { out: "front", exceptions: "right" },
+  workers: 1,
+  recipes: [{
+    consume: "CardCapture",
+    join: { type: "SettlementLine", on: "paymentId", within: 40, expired: { route: "exceptions" } },
+    ticks: 2,
+    emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "amount", "settledAmount"] }],
+  }],
+  unmatched: "refuse",
+  failures: { maxAttempts: 3, exhausted: { route: "exceptions" } },
+}
+```
+
+- The machine takes events of both `consume` and `join.type`. Each one waits in the machine's window until an event of the other type with the same `on` value arrives. It pairs with the oldest such event. `on` must be a field both types have in every version, with the same type, and the two types must differ.
+- A half waits at most `within` ticks after it arrives. If its partner arrives later than that, the half has expired, and `expired` drops it or routes it to a port. Set `within` longer than the slowest partner's delay, such as a bank's batch delay.
+- The window is separate from the workers. A joiner never refuses a half, so the partner always gets past the halves waiting ahead of it on the input belt. `workers` limits how many pairs are worked at once. A pair stops waiting when it meets, then waits for a free worker and works for `ticks`.
+- `copy` takes each field from the consumed event, or from the joined event when the consumed event lacks it. Either side may supply it at any of its [versions](#schema-versions). At run time the pair fails with reason `schema` only when neither event's own version has a copied field. The produced event names the consumed event as its cause and the other as `joined`, so its key and correlation follow the consumed event.
+- A join recipe only produces. It has no `forward` and no `where`.
+- A join takes every event of both its types, so a later recipe that consumes either type never runs, and the loader rejects it. It also rejects a join behind a recipe that takes every event of one of its types.
+- A failed pair retries as one job, and the inspector shows its failures and retries on both events. When its retries run out, `exhausted` drops or routes both events. Faults read the consumed event: its type, its `where` fields and its key.
+- With several joiners behind one broker, both halves of a pair must reach the same joiner. A competing broker splits them, and the halves expire. Put a partitioned broker in front and give both event types the join field as `partitionKey`. That is co-partitioning. Without a `partitionKey`, each event is partitioned by its own idempotency key, and the halves still split.
+- A redelivered half arrives after its pair is done, waits, and expires. Put no publisher duplicates upstream of a join, or allow for the expired copies in the level's constraints.
+- The map draws waiting halves on a tray above the machine, with a bar for the window each has left. The `joined` and `expired` hint tags fire when halves pair and when one expires.
+
 ### sink
 
 ```ts
@@ -216,7 +248,7 @@ A violated constraint loses the level at once. The level is won when every goal 
 
 ### Hints
 
-`{ when: { tick: 60 }, text }` fires at a tick. `{ when: { on: "stalled", kind: "PaymentService" }, text }` fires the first time that telemetry tag appears, optionally only for one kind. Tags: `emitted`, `accepted`, `produced`, `failed`, `retrying`, `deadLettered`, `dropped`, `delivered`, `duplicateApplied`, `duplicateIgnored`, `outOfOrder`, `keyOutOfOrder`, `stalled`, `unstalled`. The run's own records (`objectiveProgress`, `hint`, `finished`) are not hint tags, and the editor and loader reject them.
+`{ when: { tick: 60 }, text }` fires at a tick. `{ when: { on: "stalled", kind: "PaymentService" }, text }` fires the first time that telemetry tag appears, optionally only for one kind. Tags: `emitted`, `accepted`, `produced`, `failed`, `retrying`, `deadLettered`, `dropped`, `delivered`, `duplicateApplied`, `duplicateIgnored`, `outOfOrder`, `keyOutOfOrder`, `joined`, `expired`, `stalled`, `unstalled`. The run's own records (`objectiveProgress`, `hint`, `finished`) are not hint tags, and the editor and loader reject them.
 
 ## When a check fails
 
