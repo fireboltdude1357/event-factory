@@ -189,7 +189,7 @@ failures: { maxAttempts: 4, backoff: { fixed: 2 }, exhausted: { route: "dlq" }, 
 ```
 
 - The breaker starts closed. After `opensAfter` failed attempts in a row it opens. A success resets the count.
-- An open breaker refuses every event at the input belt, which pushes back upstream. Retries whose wait is over stay held. Attempts that were already running finish, and their failures do not extend the cooldown.
+- An open breaker refuses every event at the input belt, which pushes back upstream. A join half still gets in, so its partner is never stuck behind the breaker, and the pair waits for the breaker to let it work. Retries whose wait is over stay held. Attempts that were already running finish, and their failures do not extend the cooldown.
 - After `cooldown` ticks it goes half-open and lets one probe through: the held retry in the lowest worker slot, or else the next event a recipe takes. While the probe runs, everything else waits. A probe that succeeds closes the breaker. A probe that fails uses up one of that event's attempts and opens the breaker again.
 - `opensAfter` must be below `maxAttempts`, or the failure that opens the breaker would use up its event's last attempt and leave nothing to probe with. The loader rejects it otherwise.
 - Only fault failures count. A [schema failure](#schema-versions) is bad data, not a downstream problem, so it never opens a breaker.
