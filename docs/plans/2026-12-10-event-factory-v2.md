@@ -1,6 +1,6 @@
 # Event Factory v2
 
-Status: in progress. Owner: the orchestrating agent in this branch's T3 thread. Started 2026-12-10.
+Status: built and reviewed. Every PR waits on Tanner's merge disposition. Owner: the orchestrating agent in this branch's T3 thread. Started 2026-12-10.
 
 ## Goal
 
@@ -125,7 +125,7 @@ Each milestone lands as one PR. Its check is what must pass before the PR is fil
 - [x] **E4.** PR #9. Three crev rounds, the last clean. Engine tests prove that an outage window fails only the attempts inside it, that a breaker opens after `n` failures and refuses new parcels, and that a level with an outage keeps the DLQ under its limit with a breaker and goes over it without one.
 - [x] **P1 to P4.** P1 is PR #8, P2 is PR #10, P3 is PR #11 and P4 is PR #12. Each closed every loophole crev found, and each ended on a clean round. `pnpm pack:check packs/<name>` exits 0 with at least one written counterexample per level. `drive.mjs --flow levels` with `EVENT_FACTORY_PACK=packs/<name>` passes, and the screenshots show every level complete.
 - [x] **W1.** PR #4. Three crev rounds. One 10-line fix since round 3 has had no review round. A drive builds a level in the editor, runs the in-browser check (the solution wins and the counterexample loses), plays it, and exports it. The export loads through `pack:check`.
-- [ ] **W2.** PR #14, in its last crev round. An endless level's reference solution survives to `maxTicks` in `pack:check`, and its counterexample dies first. In the app, the run continues past `maxTicks` and shows ticks survived.
+- [x] **W2.** PR #14. Three crev rounds, the last clean. An endless level's reference solution survives to `maxTicks` in `pack:check`, and its counterexample dies first. In the app, the run continues past `maxTicks` and shows ticks survived.
 - [x] **W3.** PR #13. Three crev rounds, the last clean, plus a one-line card-header fix after it. A drive opens the app with no `EVENT_FACTORY_PACK`, sees five packs, and plays a level from two of them.
 
 ## Decision trail
@@ -157,3 +157,5 @@ Each milestone lands as one PR. Its check is what must pass before the PR is fil
 | 2026-12-10 | D23. With `EVENT_FACTORY_PACK` set the app opens that one pack as before, and with it unset the root is the pack shelf | Existing verify flows and pack ports keep working, and a plain `pnpm dev` shows every pack | PR #13 | done |
 | 2026-12-10 | D24. Traffic spikes shorten a source's interval fractionally, with no rounding | Rounding to whole ticks stopped spikes from growing once a source reached one event per tick, while the badge kept climbing. A cap would have let a line that keeps up with one event per tick survive forever | PR #14 commit 68bf41e | done |
 | 2026-12-10 | D25. Settlement's nightly-file level accepts a second-pass reconciler as a correct answer | Feeding the short window's exceptions into the long one is a real matcher design, it is not the naive first try, and its total wait still covers the batch delay | PR #11 description | done |
+| 2026-12-10 | D26. The web line (#4, #13) and the engine line (#14) conflict in the app's routing and level screen, and `v2/integration` holds the one resolution | Endless runs live under the shelf's routes as `#/<pack>/<level>/endless`. `git rerere` recorded the resolution, so the second line to merge into `main` can reuse it | `v2/integration` merge commit and 6f34f92 | done |
+| 2026-12-10 | D27. The goal holds on `v2/integration` at 6f34f92 | `pnpm typecheck` passes. `pnpm test` passes 175 of 175, including the test that proves every level of every pack, requires a written counterexample per level and replays each layout from one seed. `pack:check` passes all 25 levels in five packs. The levels drive plays every level of the four new packs to Level complete, the shelf drive passes 22 of 22, and `--flow all` passes 56 of 56 | verify runs on `v2/integration` | done |
