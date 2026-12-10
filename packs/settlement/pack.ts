@@ -15,7 +15,7 @@ const settlementLine = [{ values: { paymentId: { seq: "pay-" }, settledAmount: 2
 
 const catalog = defineCatalog({
   belt: {
-    title: "Message link",
+    title: "Link",
     doc: "Carries events one way, in the order they were sent. One event per tile.",
     ticksPerTile: 1,
   },
@@ -75,7 +75,7 @@ const catalog = defineCatalog({
 
     BusyCardNetwork: {
       archetype: "source",
-      title: "Card network (sale day)",
+      title: "Card network",
       doc: "A sale day: a `CardCapture` twice as often as usual.",
       glyph: "C",
       emits: [{ type: "CardCapture", every: 2, count: 35, payloads: [...merchants] }],
@@ -93,7 +93,7 @@ const catalog = defineCatalog({
 
     AcquiringBank: {
       archetype: "source",
-      title: "Acquiring bank",
+      title: "Bank",
       doc: "Writes a `SettlementLine` for each payment it pays out to the merchant. Its lines go into a settlement file, which sends them on later.",
       glyph: "B",
       emits: [{ type: "SettlementLine", every: 4, count: 12, payloads: [...settlementLine] }],
@@ -102,7 +102,7 @@ const catalog = defineCatalog({
 
     BusyAcquiringBank: {
       archetype: "source",
-      title: "Acquiring bank (sale day)",
+      title: "Bank",
       doc: "Writes a `SettlementLine` for each payment of the sale day.",
       glyph: "B",
       emits: [{ type: "SettlementLine", every: 2, count: 35, payloads: [...settlementLine] }],
@@ -111,7 +111,7 @@ const catalog = defineCatalog({
 
     SteadyAcquiringBank: {
       archetype: "source",
-      title: "Acquiring bank",
+      title: "Bank",
       doc: "Writes a `SettlementLine` for each payment of the long day.",
       glyph: "B",
       emits: [{ type: "SettlementLine", every: 3, count: 48, payloads: [...settlementLine] }],
@@ -121,7 +121,7 @@ const catalog = defineCatalog({
     // A batch job is a machine with long ticks and many workers: every line leaves the same delay after it arrived.
     HourlyFile: {
       archetype: "machine",
-      title: "Settlement file (hourly)",
+      title: "Hourly file",
       doc: "The bank collects settlement lines into a file and sends it every hour. Each line reaches you about 20 ticks after the bank wrote it.",
       glyph: "H",
       outputs: { out: "front" },
@@ -133,7 +133,7 @@ const catalog = defineCatalog({
 
     NightlyFile: {
       archetype: "machine",
-      title: "Settlement file (nightly)",
+      title: "Nightly file",
       doc: "The bank sends its settlement file once a night. Each line reaches you about 60 ticks after the bank wrote it.",
       glyph: "N",
       outputs: { out: "front" },
@@ -145,7 +145,7 @@ const catalog = defineCatalog({
 
     Reconciler: {
       archetype: "machine",
-      title: "Reconciler (30-tick window)",
+      title: "Reconciler 30",
       doc: "Matches each `CardCapture` with the `SettlementLine` that has the same `paymentId` and publishes `PaymentMatched`. Either half waits up to 30 ticks for its partner, then goes out the `exceptions` side on the right.",
       glyph: "R",
       outputs: { out: "front", exceptions: "right" },
@@ -164,7 +164,7 @@ const catalog = defineCatalog({
 
     PatientReconciler: {
       archetype: "machine",
-      title: "Reconciler (90-tick window)",
+      title: "Reconciler 90",
       doc: "Matches each `CardCapture` with the `SettlementLine` that has the same `paymentId` and publishes `PaymentMatched`. Either half waits up to 90 ticks for its partner, then goes out the `exceptions` side on the right.",
       glyph: "R",
       outputs: { out: "front", exceptions: "right" },
@@ -235,8 +235,8 @@ const catalog = defineCatalog({
 
     Ledger: {
       archetype: "sink",
-      title: "Double-entry ledger",
-      doc: "Books each `LedgerPosting` into the merchant's account. Each account's balance is a running total, so its postings must arrive in the order the payments happened. Posting the same payment twice is a no-op.",
+      title: "Ledger",
+      doc: "The double-entry ledger. Books each `LedgerPosting` into the merchant's account. Each account's balance is a running total, so its postings must arrive in the order the payments happened. Posting the same payment twice is a no-op.",
       glyph: "L",
       accepts: ["LedgerPosting"],
       ticksPerEvent: 1,
@@ -245,7 +245,7 @@ const catalog = defineCatalog({
 
     Exceptions: {
       archetype: "sink",
-      title: "Exceptions queue",
+      title: "Exceptions",
       doc: "The finance team's case list. Every event here becomes a case someone works by hand: a capture the bank never paid, or a settlement line with no capture.",
       glyph: "X",
       ticksPerEvent: 1,
@@ -272,7 +272,7 @@ export default definePack({
       map: [
         "C............",
         ".............",
-        "BH.........$L",
+        "BH........$>L",
       ],
       legend: {
         C: { kind: "CardNetwork", facing: "east" },
@@ -293,7 +293,7 @@ export default definePack({
         map: [
           ".>>>v........",
           "....v........",
-          "..>>>R>>>>>..",
+          "..>>>R>>>>...",
         ],
         legend: { R: { kind: "Reconciler", facing: "east" } },
       },
@@ -303,7 +303,7 @@ export default definePack({
           map: [
             ".>>>v........",
             "....v........",
-            "....>>>>>>>..",
+            "....>>>>>>...",
           ],
           legend: {},
         },
@@ -312,7 +312,7 @@ export default definePack({
           map: [
             ".>>>v........",
             "....v........",
-            "....>R>>>>>..",
+            "....>R>>>>...",
           ],
           legend: { R: { kind: "Reconciler", facing: "east" } },
         },
@@ -331,7 +331,7 @@ export default definePack({
       map: [
         "C............",
         ".............",
-        "BN.........$L",
+        "BN........$>L",
         ".....X.......",
       ],
       legend: {
@@ -353,7 +353,7 @@ export default definePack({
         map: [
           ".>>>v........",
           "....v........",
-          "..>>>R>>>>>..",
+          "..>>>R>>>>...",
           ".............",
         ],
         legend: { R: { kind: "PatientReconciler", facing: "east" } },
@@ -364,7 +364,7 @@ export default definePack({
           map: [
             ".>>>v........",
             "....v........",
-            "..>>>R>>>>>..",
+            "..>>>R>>>>...",
             ".............",
           ],
           legend: { R: { kind: "Reconciler", facing: "east" } },
@@ -384,7 +384,7 @@ export default definePack({
       map: [
         "C............",
         ".............",
-        "BN.........$L",
+        "BN........$>L",
         ".............",
       ],
       legend: {
@@ -408,7 +408,7 @@ export default definePack({
         map: [
           ".>>>v........",
           "....v........",
-          "..>>>R>>>>>..",
+          "..>>>R>>>>...",
           ".....X.......",
         ],
         legend: { R: { kind: "PatientReconciler", facing: "east" }, X: { kind: "Exceptions", facing: "south" } },
@@ -419,7 +419,7 @@ export default definePack({
           map: [
             ".>>>v........",
             "....v........",
-            "..>>>R>>>>>..",
+            "..>>>R>>>>...",
             ".............",
           ],
           legend: { R: { kind: "PatientReconciler", facing: "east" } },
@@ -429,7 +429,7 @@ export default definePack({
           map: [
             ".>>>v........",
             "....v........",
-            "..>>>R>>>>>..",
+            "..>>>R>>>>...",
             ".............",
           ],
           legend: { R: { kind: "ForgetfulReconciler", facing: "east" } },
@@ -448,10 +448,10 @@ export default definePack({
       maxTicks: 500,
       map: [
         "C............",
-        "......R>>>v..",
-        "BN....X...>$L",
-        "......R>>>^..",
-        "......X......",
+        "......R>>v...",
+        "BN....X..>$>L",
+        "........R^...",
+        "........X....",
       ],
       legend: {
         C: { kind: "BusyCardNetwork", facing: "east" },
@@ -474,7 +474,7 @@ export default definePack({
           ".>>v.........",
           "...v>>.......",
           "..>>K........",
-          "....>>.......",
+          "....>>>>.....",
           ".............",
         ],
         legend: { K: { kind: "PartitionedLog", facing: "east" } },
@@ -486,7 +486,7 @@ export default definePack({
             ".>>v.........",
             "...v>>.......",
             "..>>Q........",
-            "....>>.......",
+            "....>>>>.....",
             ".............",
           ],
           legend: { Q: { kind: "WorkQueue", facing: "east" } },
@@ -545,9 +545,9 @@ export default definePack({
       solution: {
         map: [
           ".............",
-          "......>$>>v..",
+          "......>>$>v..",
           ".....>K...>>.",
-          "......>$>>^..",
+          "......>>$>^..",
           ".............",
         ],
         legend: { K: { kind: "PartitionedLog", facing: "east" }, $: { kind: "PostingService", facing: "east" } },
@@ -557,9 +557,9 @@ export default definePack({
           why: "A work queue spreads one merchant's payments over both posting services. While one retries a payment, the other books the merchant's next one first, and the account's running balance is wrong.",
           map: [
             ".............",
-            "......>$>>v..",
+            "......>>$>v..",
             ".....>Q...>>.",
-            "......>$>>^..",
+            "......>>$>^..",
             ".............",
           ],
           legend: { Q: { kind: "WorkQueue", facing: "east" }, $: { kind: "PostingService", facing: "east" } },
