@@ -4,7 +4,7 @@ A level with `endless: true` offers an endless run: the same map and palette wit
 
 ## Sub-features
 
-- `endless-entry` is the `∞ Endless run` link under the level's card (`a[data-endless]`) and the `∞ Endless run` switch on the console, which is `aria-pressed` in an endless run. Both lead to `#/<scenarioId>/endless`. Switching keeps the layout and goes back to tick 0.
+- `endless-entry` is the `∞ Endless run` link under the level's card (`a[data-endless]`) and the `∞ Endless run` switch on the console, which is `aria-pressed` in an endless run. Both lead to `#/<scenarioId>/endless`, or `#/<packId>/<scenarioId>/endless` on the shelf. Switching keeps the layout and goes back to tick 0.
 - `endless-hud` labels the tick counter `survived` instead of `tick`. Its number is `[data-ticks]`, and `data-bar` holds the level's `maxTicks`.
 - `endless-spike` shows a red `spike ×N` badge (`[data-spike]`, N with two decimals at most) on the board's top-left corner while a traffic spike runs, in normal and endless runs alike.
 - `endless-result` heads the result card `Endless run over`. It shows `Survived N ticks` (`[data-survived]`), the broken rule, bars for this run, the best run and the level bar, and `Run it again`, `Back to the level` and `All levels`.
@@ -15,7 +15,7 @@ A level with `endless: true` offers an endless run: the same map and palette wit
 
 - On the level list, click `∞ Endless run` under the `Sale day` card.
 - Or open `Sale day` and press `∞ Endless run` on the console.
-- Or open `#/sale-day/endless` directly.
+- Or open `#/sale-day/endless` directly, or `#/order-processing/sale-day/endless` on the shelf.
 
 ## Driving it with Playwright
 

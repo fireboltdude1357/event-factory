@@ -3,19 +3,27 @@ import { Still } from "../core/board"
 import { Markdown } from "../core/markdown"
 import { parOf, useBestRuns, useProgress } from "../core/progress"
 import { startFrame } from "../core/stills"
-import { routeHash } from "../core/route"
+import type { Route } from "../core/route"
 import { confettiColors } from "./draw"
 import { paint } from "./paint"
 
-/** The level list as a shelf of model kits: each level a boxed kit showing its starting board. */
+/**
+ * The level list as a row of model kits: each level a boxed kit showing its
+ * starting board, and an endless level an endless run beside it. `link` names a level's fragment, and `onShelf`, given when
+ * the app has a shelf, goes back to it.
+ */
 export function LevelSelect({
   pack,
+  link,
   onOpen,
   onEdit,
+  onShelf,
 }: {
   readonly pack: Pack
+  readonly link: (route: Route) => string
   readonly onOpen: (scenarioId: string, endless?: boolean) => void
   readonly onEdit: () => void
+  readonly onShelf?: (() => void) | undefined
 }) {
   const progress = useProgress(pack)
   const runs = useBestRuns(pack)
@@ -24,6 +32,12 @@ export function LevelSelect({
   return (
     <div className="toy-bench min-h-dvh font-sans text-ink">
       <main className="mx-auto max-w-5xl px-4 pb-16 pt-8 sm:pt-12">
+        {onShelf && (
+          <button type="button" onClick={onShelf} aria-label="Back to packs" className="toy-key mb-4 flex h-10 items-center gap-1 bg-panel px-3 font-display font-semibold text-ink">
+            <span aria-hidden="true" className="text-xl leading-none">‹</span>
+            <span className="text-sm">Packs</span>
+          </button>
+        )}
         <header className="toy-plastic relative bg-panel p-5 sm:p-7" style={{ borderRadius: 24 }}>
           <p className="font-mono text-xs font-bold uppercase tracking-[0.3em] text-dim">Event Factory · levels</p>
           <h1 className="mt-1 font-display text-4xl font-bold leading-none tracking-tight sm:text-6xl">{pack.title}</h1>
@@ -57,7 +71,7 @@ export function LevelSelect({
             return (
               <li key={s.id} className="flex flex-col gap-2.5">
                 <a
-                  href={`#${routeHash({ kind: "level", id: s.id })}`}
+                  href={`#${link({ kind: "level", id: s.id })}`}
                   data-level={s.id}
                   onClick={(e) => {
                     e.preventDefault()
@@ -102,7 +116,7 @@ export function LevelSelect({
                 {s.endless && (
                   // Beside the card, not inside it: a link cannot hold another link.
                   <a
-                    href={`#/${encodeURIComponent(s.id)}/endless`}
+                    href={`#${link({ kind: "endless", id: s.id })}`}
                     data-endless={s.id}
                     onClick={(e) => {
                       e.preventDefault()

@@ -5,7 +5,7 @@ This directory is the maintained source for verifying what a player sees. Read i
 ## Baseline
 
 - Launch the dev server per the skill's Launch section. Its port is in the JSON line `spawn` printed and in `.verify/runs/<run-id>/run.json`.
-- The pack is `packs/order-processing` unless `EVENT_FACTORY_PACK` names another. Its levels, in order, are `Your first event`, `Two teams, one order`, `Ship from the right continent`, `When payments fail` and `Sale day`. `Sale day` is endless and has traffic spikes.
+- Every flow but `shelf` runs against a server started with `EVENT_FACTORY_PACK`, which opens one pack with no shelf. The pack is `packs/order-processing` unless the variable names another. Its levels, in order, are `Your first event`, `Two teams, one order`, `Ship from the right continent`, `When payments fail` and `Sale day`. `Sale day` is endless and has traffic spikes.
 - `pnpm pack:check` for the same pack exits 0 before any UI drive.
 
 ## Reset
@@ -36,3 +36,4 @@ Each feature file starts with an H1 title and one paragraph, then four H2 sectio
 - [Endless runs](./endless.md) covers traffic spikes, the endless run, ticks survived and the best run.
 - [Feel](./feel.md) covers what the map animates, the ending, sound and the idle map.
 - [Editor](./editor.md) covers building a level in the browser, proving it, playing it and exporting it.
+- [Shelf](./shelf.md) covers the root screen with no `EVENT_FACTORY_PACK`: a card per pack, routes that carry the pack id, and progress per pack.

@@ -1,36 +1,52 @@
-import { loadPack, PackDeclSchema, type PackInvalid } from "@event-factory/engine"
-import { Effect, Option, Result, Schema } from "effect"
+import { PackDeclSchema, type PackInvalid } from "@event-factory/engine"
+import { Option, Result, Schema } from "effect"
 import { useSyncExternalStore } from "react"
-import packSource from "virtual:pack"
-import { parseRoute, routeHash } from "./core/route"
+import listed, { solo } from "virtual:pack"
+import { parseRoute, parseShelfRoute, routeHash, shelfHash, type Route } from "./core/route"
+import { shelve, type Shelved } from "./core/shelf"
 import { Editor } from "./look/editor"
 import { PlayLevel } from "./look/level"
 import { LevelSelect } from "./look/select"
+import { IssueList, Shelf } from "./look/shelf"
 
-/** Decoded once at startup. A broken pack renders its issue list instead of the game. */
-const loaded = Effect.runSync(Effect.result(loadPack(packSource)))
-/** The same pack as source, which the editor copies levels from and appends drafts to. Decodes whenever `loaded` succeeded. */
-const source = Schema.decodeUnknownOption(PackDeclSchema)(packSource)
+/** Every pack, each decoded once at startup on its own. */
+const shelf = shelve(listed, solo)
+/** Each pack as source, which the editor copies levels from and appends drafts to. Decodes whenever its pack loaded. */
+const sources = new Map(listed.map((entry) => [entry.dir, "pack" in entry ? Schema.decodeUnknownOption(PackDeclSchema)(entry.pack) : Option.none()]))
 
 const subscribeHash = (onChange: () => void) => {
   window.addEventListener("hashchange", onChange)
   return () => window.removeEventListener("hashchange", onChange)
 }
-const open = (scenarioId: string, endless = false) => {
-  window.location.hash = routeHash({ kind: endless ? "endless" : "level", id: scenarioId })
+const go = (hash: string) => {
+  window.location.hash = hash
 }
-
-const edit = (from: string | null) => {
-  window.location.hash = routeHash({ kind: "edit", from })
-}
+const shelfRoot = shelfHash({ pack: "", route: { kind: "level", id: "" } })
 
 export function App() {
-  const route = parseRoute(useSyncExternalStore(subscribeHash, () => window.location.hash))
-  if (Result.isFailure(loaded)) return <PackIssues error={loaded.failure} />
-  const pack = loaded.success
+  const hash = useSyncExternalStore(subscribeHash, () => window.location.hash)
+  const [only] = shelf
+  if (solo && only) return <PackScreens shelved={only} route={parseRoute(hash)} link={routeHash} />
+  const { pack, route } = parseShelfRoute(hash)
+  const shelved = shelf.find((s) => Result.isSuccess(s.loaded) && s.loaded.success.id === pack)
+  // Keyed by pack, so a jump between two packs' levels of the same id starts the level afresh.
+  return shelved ? (
+    <PackScreens key={shelved.dir} shelved={shelved} route={route} link={(route) => shelfHash({ pack, route })} onShelf={() => go(shelfRoot)} />
+  ) : (
+    <Shelf shelf={shelf} />
+  )
+}
+
+/** One pack's screens: its level list, a level or its endless run, or the editor. `link` turns a screen into the fragment that names it. */
+function PackScreens({ shelved, route, link, onShelf }: { readonly shelved: Shelved; readonly route: Route; readonly link: (route: Route) => string; readonly onShelf?: () => void }) {
+  if (Result.isFailure(shelved.loaded)) return <PackIssues error={shelved.loaded.failure} />
+  const pack = shelved.loaded.success
+  const source = sources.get(shelved.dir) ?? Option.none()
+  const open = (scenarioId: string, endless = false) => go(link({ kind: endless ? "endless" : "level", id: scenarioId }))
+  const edit = (from: string | null) => go(link({ kind: "edit", from }))
   if (route.kind === "edit" && Option.isSome(source)) {
     const { from } = route
-    return <Editor key={routeHash(route)} source={source.value} pack={pack} from={from} onExit={() => open(from ?? "")} />
+    return <Editor key={link(route)} source={source.value} pack={pack} from={from} onExit={() => open(from ?? "")} />
   }
   const scenario = route.kind === "edit" ? undefined : pack.scenarios.find((s) => s.id === route.id)
   // Keyed by level only, so switching to the endless run and back keeps the session and its layout.
@@ -46,7 +62,7 @@ export function App() {
       onEdit={() => edit(scenario.id)}
     />
   ) : (
-    <LevelSelect pack={pack} onOpen={open} onEdit={() => edit(null)} />
+    <LevelSelect pack={pack} link={link} onOpen={open} onEdit={() => edit(null)} onShelf={onShelf} />
   )
 }
 
@@ -58,14 +74,7 @@ function PackIssues({ error }: { readonly error: PackInvalid }) {
         Fix each issue in the pack file and save. The page reloads on its own. {error.issues.length}{" "}
         {error.issues.length === 1 ? "issue" : "issues"}:
       </p>
-      <ul className="mt-6 space-y-3">
-        {error.issues.map((issue, i) => (
-          <li key={i} className="border-l-2 border-alarm pl-3">
-            <code className="block break-all font-mono text-sm text-ink">{issue.path}</code>
-            <span className="text-sm text-ink/80">{issue.message}</span>
-          </li>
-        ))}
-      </ul>
+      <IssueList error={error} className="mt-6 space-y-3" />
     </main>
   )
 }

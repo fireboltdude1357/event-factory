@@ -10,13 +10,15 @@ This repo is the engine and game shell. The teaching content lives in a **pack**
 
 ```sh
 pnpm install
-pnpm dev                                   # the game, at http://localhost:5173
+pnpm dev                                   # the game, at http://localhost:5173, with a shelf of every pack
 pnpm pack:check packs/order-processing     # prove every level is winnable and teaches its lesson
 pnpm test
 pnpm typecheck
 ```
 
-To play another pack, set `EVENT_FACTORY_PACK=packs/<name> pnpm dev`.
+The root is the shelf, with one card per `packs/<name>/pack.ts`. Each card shows the pack's title, doc, level count and your progress, and opens that pack's levels. A pack that fails to load shows its issues on its own card, and the others still play. Restart `pnpm dev` after you add a pack directory.
+
+To open one pack with no shelf, including a pack outside this repo, set `EVENT_FACTORY_PACK=packs/<name> pnpm dev`.
 
 ## Port it to your system
 

@@ -10,6 +10,7 @@
 - **Kind.** A pack's named configuration of an archetype, such as `PaymentService`. Each building on the map is one kind.
 - **Belt.** The one engine-fixed wire between buildings. Packs rename and document it, and model transports as brokers.
 - **Pack.** One TypeScript file whose default export describes a company's events, kinds and levels. `loadPack` turns it into the resolved `Pack` the engine runs.
+- **Shelf.** The web app's root screen when no `EVENT_FACTORY_PACK` is set: one card per pack in `packs/`, each opening that pack's level list.
 - **Catalog.** The part of a pack that describes the system: the belt, the event types and the kinds.
 - **Scenario.** One level: a map, an unlocked palette, faults, goals, constraints, hints, a reference solution and counterexamples.
 - **Fault.** Scenario-level chaos on machine kinds: a failure before or after the effect, by chance or always. Rolls depend on the event's key, never on layout. An outage window adds a schedule by tick.
