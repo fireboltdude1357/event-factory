@@ -412,30 +412,43 @@ export function building(ctx: CanvasRenderingContext2D, c: number, link: Buildin
   for (const out of link.outs) tab(ctx, c, out.facing, color, out.linked)
   block(ctx, c, b, b.state, { work: b.work, fill: b.fill, time, partitions: b.partitions })
 
-  const s = c * blockSize
+  if (b.locked) {
+    const s = c * blockSize
+    for (const sx of [-1, 1]) screw(ctx, sx * s * 0.36, -depthOf(c) / 2 + (b.shape === "router" ? 0 : s * 0.3), c * 0.045, Math.max(1, c * 0.025))
+  }
+}
+
+/**
+ * A building's status badges, centred on the building like `building`. The painter draws them after every
+ * building, crate and tag, because they can reach into the cell above, where a later neighbour would hide them.
+ */
+export function badges(ctx: CanvasRenderingContext2D, c: number, link: BuildingLink) {
+  const b = link.building
   const d = depthOf(c)
   const lw = Math.max(1, c * 0.025)
-  const corner = s * 0.46
+  const corner = c * blockSize * 0.46
   // Status badges sit above whatever takes the top edge, the title or a join's shelf, so neither hides them.
   const top = b.waiting.length > 0 ? shelfBottom(link, c) - shelfHeight * c - c * 0.17 : -d / 2 - corner - (titleOnTop(link) && c >= titleMinCell ? c * 0.3 : 0)
-
-  if (b.locked) {
-    for (const sx of [-1, 1]) screw(ctx, sx * s * 0.36, -d / 2 + (b.shape === "router" ? 0 : s * 0.3), c * 0.045, lw)
-  }
+  const r = c * 0.13
+  // A tag beside a timer ends left of it, however wide the smallest font makes the tag.
+  const besideTimer = (x: number, text: string) => Math.min(x, corner - r - lw * 2 - pillWidth(ctx, c, text) / 2)
 
   let right = 0
   // An open breaker's timer is its cooldown, and its tag replaces the retry's: nothing retries until it half-opens.
   if (b.breaker?.state === "open") {
-    timer(ctx, corner, top, c * 0.13, lw, b.breaker.left, bad)
-    pill(ctx, -corner * 0.8, top, c, "breaker open", bad, white)
+    timer(ctx, corner, top, r, lw, b.breaker.left, bad)
+    pill(ctx, besideTimer(-corner * 0.8, "breaker open"), top, c, "breaker open", bad, white)
     right = 1
   } else if (b.retry) {
     // A kitchen timer: the wedge is the wait still to go. Its tag says which attempt is next.
-    timer(ctx, corner, top, c * 0.13, lw, b.retry.wait, warn)
-    pill(ctx, -corner * 0.55, top, c, b.breaker?.state === "halfOpen" ? "half-open" : `try ${b.retry.attempt}/${b.retry.of}`, warn, ink)
+    const text = b.breaker?.state === "halfOpen" ? "half-open" : `try ${b.retry.attempt}/${b.retry.of}`
+    timer(ctx, corner, top, r, lw, b.retry.wait, warn)
+    pill(ctx, besideTimer(-corner * 0.55, text), top, c, text, warn, ink)
     right = 1
-  } else if (b.breaker?.state === "halfOpen") pill(ctx, -corner * 0.55, top, c, "half-open", warn, ink)
-  else if (b.state === "failing") pill(ctx, -corner * 0.7, top, c, "!", bad, white)
+  } else if (b.breaker?.state === "halfOpen") {
+    pill(ctx, -corner * 0.55, top, c, "half-open", warn, ink)
+    right = 1
+  } else if (b.state === "failing") pill(ctx, -corner * 0.7, top, c, "!", bad, white)
   else if (b.state === "stalled") warning(ctx, -corner, top, c * 0.15, lw)
 
   if (b.load > 1) pill(ctx, corner, right ? -d / 2 + corner * 0.75 : top, c, String(b.load), white, ink)
@@ -535,10 +548,18 @@ function warning(ctx: CanvasRenderingContext2D, x: number, y: number, r: number,
   ctx.fillText("!", x, y + r * 0.22)
 }
 
-export function pill(ctx: CanvasRenderingContext2D, x: number, y: number, c: number, text: string, fill: string, color: string) {
-  const size = Math.max(9, Math.round(c * 0.15))
+const pillFont = (c: number) => Math.max(9, Math.round(c * 0.15))
+
+/** How wide `pill` draws `text` at cell size `c`. */
+function pillWidth(ctx: CanvasRenderingContext2D, c: number, text: string) {
+  const size = pillFont(c)
   ctx.font = `700 ${size}px ${display}`
-  const w = Math.max(size * 1.45, ctx.measureText(text).width + size * 0.75)
+  return Math.max(size * 1.45, ctx.measureText(text).width + size * 0.75)
+}
+
+export function pill(ctx: CanvasRenderingContext2D, x: number, y: number, c: number, text: string, fill: string, color: string) {
+  const size = pillFont(c)
+  const w = pillWidth(ctx, c, text)
   ctx.fillStyle = fill
   ctx.strokeStyle = ink
   ctx.lineWidth = Math.max(1.5, c * 0.028)
