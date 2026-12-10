@@ -12,18 +12,13 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Effect, Result } from "effect";
-import { loadPack, PackInvalid, runScenario, type Command, type Pack, type PackIssue, type RunReport, type Scenario } from "@event-factory/engine";
+import { checkScenario, loadPack, PackInvalid, type Pack, type RunReport, type ScenarioVerdict } from "@event-factory/engine";
 
 export interface CheckArgs {
   readonly packDir: string;
   readonly scenario: string | null;
   readonly json: boolean;
 }
-
-export type ScenarioVerdict =
-  | { readonly kind: "ok"; readonly scenario: string; readonly solution: RunReport; readonly counterexamples: readonly RunReport[] }
-  | { readonly kind: "solutionLost"; readonly scenario: string; readonly report: RunReport }
-  | { readonly kind: "counterexampleWon"; readonly scenario: string; readonly why: string; readonly report: RunReport };
 
 export type CheckResult =
   | { readonly kind: "invalid"; readonly error: PackInvalid }
@@ -48,40 +43,10 @@ export function checkLoaded(pack: Pack, scenario: string | null): Effect.Effect<
   if (scenarios.length === 0) {
     return Effect.fail(new PackInvalid({ issues: [{ path: "--scenario", message: `no scenario "${scenario}"; have ${pack.scenarios.map((s) => s.id).join(", ")}` }] }));
   }
-  const results = scenarios.map((s) => verdict(pack, s, `scenarios[${pack.scenarios.indexOf(s)}]`));
+  const results = scenarios.map((s) => checkScenario(pack, s));
   const [first, ...rest] = results.flatMap((r) => (Result.isFailure(r) ? [r.failure] : []));
   if (first !== undefined) return Effect.fail(new PackInvalid({ issues: [first, ...rest] }));
   return Effect.succeed<CheckResult>({ kind: "checked", verdicts: results.flatMap((r) => (Result.isSuccess(r) ? [r.success] : [])) });
-}
-
-const commandText = (command: Command): string =>
-  command.kind === "place" ? `placing "${command.build.kind === "belt" ? "belt" : command.build.id}"` : `${command.kind} command`;
-
-/**
- * loadPack validates every overlay, so the engine should accept every
- * placement. If it does not, the overlay at `path` is reported as a pack
- * error rather than crashing the check.
- */
-function run(pack: Pack, scenario: Scenario, layout: RunReport["layout"], path: string): Result.Result<RunReport, PackIssue> {
-  return Result.mapError(runScenario(pack, scenario, layout), ({ command, reason }) => ({
-    path: `${path}.map[${command.at.y}]`,
-    message: `${commandText(command)} at column ${command.at.x} was rejected after load (${reason.kind})`,
-  }));
-}
-
-function verdict(pack: Pack, scenario: Scenario, path: string): Result.Result<ScenarioVerdict, PackIssue> {
-  return Result.gen(function* () {
-    const solution = yield* run(pack, scenario, { kind: "solution" }, `${path}.solution`);
-    if (solution.status.outcome.kind !== "won") return { kind: "solutionLost", scenario: scenario.id, report: solution } as const;
-    const counterexamples: { readonly why: string; readonly report: RunReport }[] = [];
-    // Index 0 is the bare map pack:check adds; the pack's own counterexamples follow.
-    for (const [index, c] of scenario.counterexamples.entries()) {
-      counterexamples.push({ why: c.why, report: yield* run(pack, scenario, { kind: "counterexample", index }, `${path}.counterexamples[${index - 1}]`) });
-    }
-    const won = counterexamples.find((c) => c.report.status.outcome.kind === "won");
-    if (won !== undefined) return { kind: "counterexampleWon", scenario: scenario.id, why: won.why, report: won.report } as const;
-    return { kind: "ok", scenario: scenario.id, solution, counterexamples: counterexamples.map((c) => c.report) } as const;
-  });
 }
 
 const goalsText = (report: RunReport): string =>
