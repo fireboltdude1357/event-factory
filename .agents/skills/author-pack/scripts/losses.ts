@@ -40,6 +40,10 @@ if (dir === undefined) {
 
 // The CLI behind `pnpm pack:check`, run without pnpm, which prints a banner to stdout when it exits nonzero.
 const run = spawnSync("node_modules/.bin/tsx", ["packages/cli/src/main.ts", dir, ...flags, "--json"], { encoding: "utf8", maxBuffer: 1 << 30 });
+if (run.error !== undefined) {
+  console.error(`could not run pack:check (${run.error.message}). Run this script from the repo root after pnpm install.`);
+  process.exit(2);
+}
 let result: CheckJson;
 try {
   result = JSON.parse(run.stdout);
