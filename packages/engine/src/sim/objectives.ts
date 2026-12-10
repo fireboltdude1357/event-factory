@@ -150,7 +150,8 @@ function constraintState(constraint: Constraint, metrics: Metrics): ConstraintSt
  * counts, so that is final. A win needs every goal met and a settled
  * factory: every finite source done and no parcel live. That stops a level
  * passing before a late duplicate or drop arrives. A factory that never
- * settles (an endless source, a stuck line) is decided at maxTicks. "noLoss"
+ * settles (an endless source, a stuck line) is decided at maxTicks. A run with
+ * no maxTicks (an endless run) ends only when a constraint breaks. "noLoss"
  * counts drops only: dead-lettered events are not lost, they are parked
  * where someone can look at them.
  */
@@ -165,7 +166,7 @@ export function evaluate(scenario: Scenario, metrics: Metrics, tick: Tick, settl
   const violated = constraints.findIndex((c) => c.kind === "violated");
   if (violated >= 0) return finish({ kind: "lost", reason: { kind: "constraint", index: violated } });
   const met = goals.every((g) => g.met);
-  if (met && settled) return finish({ kind: "won" });
+  if (met && settled && Number.isFinite(scenario.maxTicks)) return finish({ kind: "won" });
   if (tick >= scenario.maxTicks) return finish(met ? { kind: "won" } : { kind: "lost", reason: { kind: "outOfTime" } });
   return { kind: "running", goals, constraints };
 }

@@ -181,6 +181,14 @@ describe("traffic spikes", () => {
     expect(snapshot.goals.every((g) => g.met)).toBe(true);
     expect(snapshot.passedAt).toBeNull();
   });
+
+  it("an endless run keeps going when the player removes its last source", () => {
+    const legend = { S: { kind: "Shop", facing: "east", locked: false }, W: { kind: "Worker", facing: "east" }, L: { kind: "Ledger", facing: "east" } } as const;
+    const { session } = endlessRun({ legend, constraints: [], goals: [{ deliver: 3, type: "Paid" }] }, (session, now) => {
+      if (now === 5000) expect(Result.isSuccess(session.dispatch({ kind: "remove", at: { x: 1, y: 0 } }))).toBe(true);
+    });
+    expect(session.getSnapshot().status.kind).toBe("running");
+  });
 });
 
 const issuesOf = (input: unknown): readonly PackIssue[] => {
