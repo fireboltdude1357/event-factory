@@ -44,7 +44,11 @@ export type Intent =
   /** `per` names the watermark the arrival fell behind: the source's, or the source's for one partition key value. */
   | { readonly kind: "outOfOrder"; readonly per: "source" | "partitionKey"; readonly parcel: Parcel; readonly expectedAfter: number; readonly seq: number }
   | { readonly kind: "fail"; readonly parcel: Parcel; readonly attempt: number; readonly cause: FailCause }
-  | { readonly kind: "retry"; readonly parcel: Parcel; readonly attempt: number; readonly at: Tick };
+  | { readonly kind: "retry"; readonly parcel: Parcel; readonly attempt: number; readonly at: Tick }
+  /** Two join halves met. `parcel` is the consumed half. */
+  | { readonly kind: "joined"; readonly parcel: Parcel; readonly partner: Parcel }
+  /** A join half's window ran out. A drop or a send follows it. */
+  | { readonly kind: "expired"; readonly parcel: Parcel };
 
 export type Accepted<S> =
   | { readonly kind: "take"; readonly state: S }

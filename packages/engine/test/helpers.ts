@@ -9,12 +9,13 @@ export const nothing = (map: readonly string[]) => ({ map: map.map((row) => ".".
 
 export const load = (decl: unknown): Pack => Effect.runSync(loadPack(decl));
 
-/** Steps until finished, asserting parcel conservation after every tick. */
-export function finish(sim: Sim): Sim {
+/** Steps until finished, asserting parcel conservation after every tick. `each` sees the sim after every tick. */
+export function finish(sim: Sim, each: (sim: Sim) => void = () => {}): Sim {
   while (sim.status.kind === "running") {
     sim.step();
     const { minted, live } = sim.metrics.parcels;
     if (minted !== live + ended(sim.metrics)) throw new Error(`conservation broken at tick ${sim.tick}: minted ${minted}, live ${live}, ended ${ended(sim.metrics)}`);
+    each(sim);
   }
   return sim;
 }

@@ -23,6 +23,8 @@ export const hintTags = [
   "duplicateIgnored", //external sink with dedupe skipped a key it had seen
   "outOfOrder", //      a sink saw a root seq lower than one it already saw from that source
   "keyOutOfOrder", //   a sink saw a root seq lower than one it already saw from that source with the same partition key value
+  "joined", //          a join paired two halves; `event` is the consumed half, `partner` the other
+  "expired", //         a join half's window ran out before its partner arrived
   "stalled", //         an entity could not hand off; once per stall episode
   "unstalled",
 ] as const;
@@ -40,6 +42,7 @@ export type DropReason =
   | "noSubscribers" //  fanout broker with no linked consumers
   | "unmatched" //      machine with unmatched "drop"
   | "exhausted" //      retries ran out with exhausted "drop"
+  | "expired" //        a join half's window ran out with expired "drop"
   | "removed"; //       player removed the tile or building holding it
 
 interface Base {
@@ -53,7 +56,8 @@ interface OfParcel extends Base {
 }
 
 export type Telemetry =
-  | (OfParcel & { readonly tag: "emitted" | "accepted" | "deadLettered" | "delivered" | "duplicateApplied" | "duplicateIgnored" })
+  | (OfParcel & { readonly tag: "emitted" | "accepted" | "deadLettered" | "delivered" | "duplicateApplied" | "duplicateIgnored" | "expired" })
+  | (OfParcel & { readonly tag: "joined"; readonly partner: EventId })
   | (OfParcel & { readonly tag: "produced"; readonly cause: EventId })
   | (OfParcel & { readonly tag: "failed"; readonly attempt: number } & FailCause)
   | (OfParcel & { readonly tag: "retrying"; readonly attempt: number; readonly at: Tick })

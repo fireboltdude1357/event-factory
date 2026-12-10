@@ -99,11 +99,16 @@ function kindFacts(kind: Kind): Fact[] {
       ];
     case "machine":
       return [
-        ...kind.recipes.map((r): Fact => ({
-          kind: "text",
-          label: `Consumes ${r.consume}`,
-          value: r.emit.map((e) => (e.kind === "forward" ? `forwards to ${e.port.id}` : `produces ${e.type} on ${e.port.id}`)).join(", ") + ` (${r.ticks} ticks)`,
-        })),
+        ...kind.recipes.map((r): Fact => {
+          const emits = r.emit.map((e) => (e.kind === "forward" ? `forwards to ${e.port.id}` : `produces ${e.type} on ${e.port.id}`)).join(", ") + ` (${r.ticks} ticks)`;
+          if (r.join === null) return { kind: "text", label: `Consumes ${r.consume}`, value: emits };
+          const expired = r.join.expired.kind === "drop" ? "drops it" : `sends it to ${r.join.expired.port.id}`;
+          return {
+            kind: "text",
+            label: `Consumes ${r.consume}`,
+            value: `joins ${r.join.type} on ${r.join.on} within ${r.join.within} ticks, ${emits}. A half left unpaired ${expired}`,
+          };
+        }),
         { kind: "count", label: "Workers", value: kind.workers },
         { kind: "count", label: "Max attempts", value: kind.failures.maxAttempts },
         { kind: "text", label: "When retries run out", value: kind.failures.exhausted.kind === "drop" ? "drops the event" : `sends it to ${kind.failures.exhausted.port.id}` },
@@ -156,7 +161,10 @@ function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
         const parcel = slot.phase === "sending" ? (slot.outbox[0]?.parcel ?? slot.then?.parcel) : slot.parcel;
         const attempt = slot.phase === "sending" ? "" : ` (attempt ${slot.attempt})`;
         if (parcel !== undefined) facts.push({ kind: "event", label: `Worker ${i + 1}: ${slot.phase}${attempt}`, event: parcel.event });
+        if (slot.phase !== "sending" && slot.partner !== null) facts.push({ kind: "event", label: `Worker ${i + 1}: joined with`, event: slot.partner.event });
       });
+      for (const pair of state.state.paired) facts.push({ kind: "event", label: "Paired, waiting for a worker", event: pair.parcel.event });
+      for (const half of state.state.window) facts.push({ kind: "event", label: `Waiting until t${half.expiresAt - 1}`, event: half.parcel.event });
       break;
     case "sink":
       if (state.state.current !== null) facts.push({ kind: "event", label: "Applying", event: state.state.current.event });
@@ -196,6 +204,7 @@ function eventInspection(sim: SimView, record: EventRecord): Inspection {
       { kind: "eventType", label: "Schema", id: record.type, version: record.version },
       { kind: "text", label: "Idempotency key", value: record.idempotencyKey },
       { kind: "event", label: "Correlation (root)", event: record.correlation },
+      ...(record.origin.kind === "caused" && record.origin.joined !== undefined ? [{ kind: "event" as const, label: "Joined with", event: record.origin.joined }] : []),
       { kind: "text", label: "Produced by", value: sim.labelOf(record.producer) },
       { kind: "count", label: "Created at tick", value: record.createdAt },
     ],

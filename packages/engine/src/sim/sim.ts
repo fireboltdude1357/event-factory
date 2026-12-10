@@ -193,6 +193,12 @@ export function createSim(pack: Pack, scenarioRef: ScenarioId | Scenario): Sim {
       case "retry":
         pending.push({ ...of(intent.parcel), tag: "retrying", attempt: intent.attempt, at: intent.at });
         return;
+      case "joined":
+        pending.push({ ...of(intent.parcel), tag: "joined", partner: intent.partner.event });
+        return;
+      case "expired":
+        pending.push({ ...of(intent.parcel), tag: "expired" });
+        return;
     }
   };
 
@@ -433,18 +439,25 @@ export function describeTelemetry(sim: SimView, t: Telemetry): string {
               ? ` ${t.reason}`
               : t.tag === "outOfOrder" || t.tag === "keyOutOfOrder"
                 ? ` seq ${t.seq} after ${t.expectedAfter}`
-                : "";
+                : t.tag === "joined"
+                  ? ` with ${eventLabel(sim, sim.log.get(t.partner))}`
+                  : "";
       return `${head} ${where} ${what}${detail}`;
     }
   }
 }
 
-/** Causation tree around one event, for the inspector's trace view. */
+/**
+ * Causation graph around one event, for the inspector's trace view. A join
+ * gives an event two parents, so the graph is walked with each event listed once.
+ */
 export interface Trace {
   readonly root: EventRecord;
-  /** Path from root down to the requested event. */
+  /** Path from root down to the requested event, through each event's `by` parent. */
   readonly path: readonly EventRecord[];
-  /** Everything caused by the requested event, transitively. */
+  /** Every other ancestor, reached through a join's second parent, oldest first. */
+  readonly joined: readonly EventRecord[];
+  /** Everything caused by the requested event, transitively, each once, under the first parent the walk reaches it from. */
   readonly descendants: readonly { readonly event: EventRecord; readonly depth: number }[];
   /** Telemetry for every event in path and descendants, in tick order. */
   readonly timeline: readonly Telemetry[];
@@ -460,11 +473,25 @@ export function trace(sim: Pick<SimView, "log" | "history">, event: EventId): Tr
     at = sim.log.get(at.origin.by);
     path.unshift(at);
   }
+  // Explicit stacks, since a causation chain can be longer than the call stack is deep.
+  const onPath = new Set(path.map((e) => e.id));
+  const ancestors = new Set<EventId>();
+  const up = path.flatMap((e) => (e.origin.kind === "caused" && e.origin.joined !== undefined ? [e.origin.joined] : []));
+  for (let id = up.pop(); id !== undefined; id = up.pop()) {
+    if (onPath.has(id) || ancestors.has(id)) continue;
+    ancestors.add(id);
+    const origin = sim.log.get(id).origin;
+    if (origin.kind === "caused") up.push(origin.by, ...(origin.joined === undefined ? [] : [origin.joined]));
+  }
+  const joined = [...ancestors].sort((a, b) => a - b).map((id) => sim.log.get(id));
+
   // Depth-first, so each descendant follows its own parent when drawn as an indented tree.
   const descendants: { readonly event: EventRecord; readonly depth: number }[] = [];
-  // An explicit stack, since a causation chain can be longer than the call stack is deep.
+  const seen = new Set<EventId>([event]);
   const stack = sim.log.children(event).map((id) => ({ id, depth: 1 })).reverse();
   for (let next = stack.pop(); next !== undefined; next = stack.pop()) {
+    if (seen.has(next.id)) continue;
+    seen.add(next.id);
     descendants.push({ event: sim.log.get(next.id), depth: next.depth });
     const depth = next.depth + 1;
     const children = sim.log.children(next.id);
@@ -473,12 +500,13 @@ export function trace(sim: Pick<SimView, "log" | "history">, event: EventId): Tr
       if (id !== undefined) stack.push({ id, depth });
     }
   }
-  const ids = new Set<EventId>([...path.map((e) => e.id), ...descendants.map((d) => d.event.id)]);
+  const ids = new Set<EventId>([...path.map((e) => e.id), ...joined.map((e) => e.id), ...descendants.map((d) => d.event.id)]);
   return {
     root: path[0] ?? target,
     path,
+    joined,
     descendants,
-    timeline: sim.history.filter((t) => "event" in t && ids.has(t.event)),
+    timeline: sim.history.filter((t) => "event" in t && (ids.has(t.event) || (t.tag === "joined" && ids.has(t.partner)))),
     siblings: sim.log.withKey(target.idempotencyKey).filter((id) => !ids.has(id)),
   };
 }

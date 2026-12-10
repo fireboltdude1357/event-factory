@@ -18,9 +18,10 @@ export type Origin =
   /**
    * `machineKind` is part of the key, so two handlers of one event produce
    * different keys. Two buildings of the same kind on two fanout branches
-   * share a key: they perform the same operation.
+   * share a key: they perform the same operation. A join names its second
+   * parent as `joined`. Key, correlation and root order follow `by`.
    */
-  | { readonly kind: "caused"; readonly by: EventId; readonly machineKind: KindId; readonly recipe: number; readonly emit: number };
+  | { readonly kind: "caused"; readonly by: EventId; readonly joined?: EventId; readonly machineKind: KindId; readonly recipe: number; readonly emit: number };
 
 export interface EventRecord {
   readonly id: EventId;
@@ -70,6 +71,7 @@ export interface EventLog {
   readonly size: number;
   append(draft: EventDraft, producer: EntityId, at: Tick): EventRecord;
   get(id: EventId): EventRecord;
+  /** Events this one caused. A join's product is listed under both of its parents. */
   children(id: EventId): readonly EventId[];
   /** Every event with this key, in creation order. */
   withKey(key: IdempotencyKey): readonly EventId[];
@@ -118,6 +120,7 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
       };
       records.push(record);
       if (origin.kind === "caused") push(children, origin.by, id);
+      if (origin.kind === "caused" && origin.joined !== undefined) push(children, origin.joined, id);
       push(byKey, record.idempotencyKey, id);
       return record;
     },
