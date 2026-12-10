@@ -15,7 +15,9 @@ export interface Metrics {
   readonly duplicateApplied: number;
   readonly duplicateIgnored: number;
   readonly failed: number;
+  /** Order inversions by sink kind, per source and per source and partition key value. */
   readonly outOfOrder: ReadonlyMap<KindId, number>;
+  readonly keyOutOfOrder: ReadonlyMap<KindId, number>;
   /** Worst root-to-effect latency per event type, over first deliveries and applied duplicates. */
   readonly maxLatency: ReadonlyMap<EventTypeId, number>;
   /**
@@ -36,6 +38,7 @@ export const emptyMetrics: Metrics = {
   duplicateIgnored: 0,
   failed: 0,
   outOfOrder: new Map(),
+  keyOutOfOrder: new Map(),
   maxLatency: new Map(),
   parcels: { minted: 0, live: 0, consumed: 0 },
 };
@@ -74,9 +77,11 @@ export function observe(
       return { ...metrics, duplicateIgnored: metrics.duplicateIgnored + 1 };
     case "failed":
       return { ...metrics, failed: metrics.failed + 1 };
-    case "outOfOrder": {
+    case "outOfOrder":
+    case "keyOutOfOrder": {
       const kind = lookup.kindOf(t.entity);
-      return { ...metrics, outOfOrder: new Map(metrics.outOfOrder).set(kind, (metrics.outOfOrder.get(kind) ?? 0) + 1) };
+      const counts = metrics[t.tag];
+      return { ...metrics, [t.tag]: new Map(counts).set(kind, (counts.get(kind) ?? 0) + 1) };
     }
     default:
       return metrics;
@@ -133,7 +138,8 @@ function constraintState(constraint: Constraint, metrics: Metrics): ConstraintSt
       return over(Math.max(0, ...latencies), constraint.ticks);
     }
     case "inOrder": {
-      const counts = constraint.at === "anyExternal" ? [...metrics.outOfOrder.values()] : [metrics.outOfOrder.get(constraint.at) ?? 0];
+      const byKind = constraint.per === "source" ? metrics.outOfOrder : metrics.keyOutOfOrder;
+      const counts = constraint.at === "anyExternal" ? [...byKind.values()] : [byKind.get(constraint.at) ?? 0];
       return over(counts.reduce((a, b) => a + b, 0), 0);
     }
   }

@@ -36,6 +36,12 @@ export interface EventDecl {
    * systems dedupe on. Omit it and the key is derived from causation instead.
    */
   readonly key?: readonly string[];
+  /**
+   * The field whose order matters, such as `accountId`. A partitioned broker
+   * keeps events with one value of it in order. Separate from `key`, which
+   * names one business operation.
+   */
+  readonly partitionKey?: string;
   /** Schema version producers stamp on new events. Default 1. */
   readonly version?: number;
   readonly color?: `#${string}`;
@@ -118,14 +124,17 @@ export interface SourceDecl<Es extends EventDecls> extends KindBase {
   readonly whenBlocked: "wait" | "drop";
 }
 
-/** Queue ("competing") or topic ("fanout"). Input on back, consumers on any linked out side. */
-export interface BrokerDecl extends KindBase {
+/**
+ * Queue ("competing"), topic ("fanout") or partitioned queue ("partitioned").
+ * Input on back, consumers on any linked out side. A partitioned broker sends
+ * all events of one partition key value to the same consumer, in order.
+ */
+export type BrokerDecl = KindBase & {
   readonly archetype: "broker";
-  readonly delivery: "competing" | "fanout";
-  /** Buffered parcels. For fanout, per consumer. */
+  /** Buffered parcels. For fanout, per consumer. For partitioned, shared by every partition. */
   readonly capacity: number;
   readonly whenFull: "block" | "drop";
-}
+} & ({ readonly delivery: "competing" | "fanout"; readonly partitions?: never } | { readonly delivery: "partitioned"; readonly partitions: number });
 
 type SameType<A extends FieldType, B extends FieldType> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
@@ -241,9 +250,9 @@ export interface CatalogDecl<Es extends EventDecls, Ks extends { readonly [id: s
 
 export type AnyCatalog = CatalogDecl<EventDecls, { readonly [id: string]: KindDecl<EventDecls> }>;
 
-/** Narrows each event's `key` to its own field names. */
+/** Narrows each event's `key` and `partitionKey` to its own field names. */
 type CheckEvents<Es extends EventDecls> = {
-  readonly [T in keyof Es]: { readonly key?: readonly FieldName<Es[T]>[] };
+  readonly [T in keyof Es]: { readonly key?: readonly FieldName<Es[T]>[]; readonly partitionKey?: FieldName<Es[T]> };
 };
 
 export function defineCatalog<
@@ -298,7 +307,8 @@ export type Constraint<C> =
   | { readonly kind: "noDuplicateEffects" }
   | { readonly kind: "maxDeadLettered"; readonly n: number }
   | { readonly kind: "maxLatency"; readonly ticks: number; readonly type?: keyof EventsOf<C> & string }
-  | { readonly kind: "inOrder"; readonly at?: ExternalSinkName<C> };
+  /** `per: "partitionKey"` checks order within each partition key value; the default checks it per source building. */
+  | { readonly kind: "inOrder"; readonly at?: ExternalSinkName<C>; readonly per?: "source" | "partitionKey" };
 
 /** Scenario-level chaos. Kinds describe the code; faults describe the environment. */
 export type Fault<C> = {

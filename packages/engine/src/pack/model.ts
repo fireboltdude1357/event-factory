@@ -18,6 +18,8 @@ export interface EventType {
   readonly fields: ReadonlyMap<string, FieldType>;
   /** Business key fields. Empty means the key is derived from causation. */
   readonly key: readonly string[];
+  /** The field whose order matters, or null. A partitioned broker hashes it; without it the broker hashes the idempotency key. */
+  readonly partitionKey: string | null;
   readonly color: `#${string}`;
 }
 
@@ -78,12 +80,12 @@ export interface SourceKind extends KindBase {
   readonly whenBlocked: "wait" | "drop";
 }
 
-export interface BrokerKind extends KindBase {
+/** A partitioned broker's `capacity` is one buffer shared by its partitions. */
+export type BrokerKind = KindBase & {
   readonly archetype: "broker";
-  readonly delivery: "competing" | "fanout";
   readonly capacity: number;
   readonly whenFull: "block" | "drop";
-}
+} & ({ readonly delivery: "competing" | "fanout" } | { readonly delivery: "partitioned"; readonly partitions: number });
 
 export interface MachineKind extends KindBase {
   readonly archetype: "machine";
@@ -158,7 +160,7 @@ export type Constraint =
   | { readonly kind: "noDuplicateEffects" }
   | { readonly kind: "maxDeadLettered"; readonly n: number }
   | { readonly kind: "maxLatency"; readonly ticks: number; readonly type: EventTypeId | "any" }
-  | { readonly kind: "inOrder"; readonly at: KindId | "anyExternal" };
+  | { readonly kind: "inOrder"; readonly at: KindId | "anyExternal"; readonly per: "source" | "partitionKey" };
 
 export interface Hint {
   readonly text: string;

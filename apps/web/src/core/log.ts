@@ -63,6 +63,7 @@ export function useEventLog(level: LevelController): readonly LogLine[] {
       }
       const fresh: LogLine[] = []
       for (const t of records) {
+        if (!session.shows(t)) continue
         const line = describe(t, nameOf, ofEvent)
         if (line) fresh.push({ ...line, id: ids.current++, tick: t.tick })
       }
@@ -112,6 +113,8 @@ function describe(t: Telemetry, nameOf: (entity: EntityId) => string, ofEvent: (
       return { tone: "info", who: nameOf(t.entity), verb: "skipped a duplicate", event: ofEvent(t.event), tail: "" }
     case "outOfOrder":
       return { tone: "warn", who: nameOf(t.entity), verb: "saw", event: ofEvent(t.event), tail: "out of order" }
+    case "keyOutOfOrder":
+      return { tone: "warn", who: nameOf(t.entity), verb: "saw", event: ofEvent(t.event), tail: "out of order for its key" }
     case "stalled":
       return { tone: "warn", who: nameOf(t.entity), verb: "stalled", event: null, tail: "nowhere to hand off" }
     case "unstalled":

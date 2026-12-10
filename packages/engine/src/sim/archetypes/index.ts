@@ -41,7 +41,8 @@ export type Intent =
   /** The parcel's work is done and its event lives on in what it produced. */
   | { readonly kind: "consume"; readonly parcel: Parcel }
   | { readonly kind: "deliver"; readonly parcel: Parcel; readonly outcome: "delivered" | "duplicateApplied" | "duplicateIgnored" | "deadLettered" }
-  | { readonly kind: "outOfOrder"; readonly parcel: Parcel; readonly expectedAfter: number; readonly seq: number }
+  /** `per` names the watermark the arrival fell behind: the source's, or the source's for one partition key value. */
+  | { readonly kind: "outOfOrder"; readonly per: "source" | "partitionKey"; readonly parcel: Parcel; readonly expectedAfter: number; readonly seq: number }
   | { readonly kind: "fail"; readonly parcel: Parcel; readonly attempt: number; readonly timing: "beforeEffect" | "afterEffect" }
   | { readonly kind: "retry"; readonly parcel: Parcel; readonly attempt: number; readonly at: Tick };
 

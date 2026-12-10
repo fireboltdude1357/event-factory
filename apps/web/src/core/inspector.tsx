@@ -203,7 +203,7 @@ function EntityLink({ id, onInspect }: { readonly id: EntityId; readonly onInspe
 }
 
 const alarming = new Set<Telemetry["tag"]>(["failed", "dropped", "duplicateApplied"])
-const warning = new Set<Telemetry["tag"]>(["retrying", "deadLettered", "duplicateIgnored", "outOfOrder", "stalled"])
+const warning = new Set<Telemetry["tag"]>(["retrying", "deadLettered", "duplicateIgnored", "outOfOrder", "keyOutOfOrder", "stalled"])
 
 function TelemetryLine({ t, pack, onInspect }: { readonly t: Telemetry; readonly pack: Pack; readonly onInspect: Inspect }) {
   const at = "entity" in t ? <EntityLink id={t.entity} onInspect={onInspect} /> : null
@@ -248,6 +248,12 @@ function TelemetryLine({ t, pack, onInspect }: { readonly t: Telemetry; readonly
       return (
         <>
           arrived out of order at {at} (seq {t.seq} after {t.expectedAfter})
+        </>
+      )
+    case "keyOutOfOrder":
+      return (
+        <>
+          arrived out of order for its partition key at {at} (seq {t.seq} after {t.expectedAfter})
         </>
       )
     case "stalled":

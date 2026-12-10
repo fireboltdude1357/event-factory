@@ -2,11 +2,12 @@
 // from the pack, so a ported game documents the company's real system.
 
 import type { EntityId, EventId, EventTypeId, KindId } from "./ids.js";
-import type { Kind, Point } from "./pack/model.js";
+import type { BrokerKind, Kind, Point } from "./pack/model.js";
+import { broker, partitionOwners } from "./sim/archetypes/broker.js";
 import type { EntityState } from "./sim/archetypes/index.js";
 import type { EventRecord } from "./sim/event-log.js";
 import { trace, type SimView, type Trace } from "./sim/sim.js";
-import { cellOf } from "./sim/world.js";
+import { cellOf, sideDirection } from "./sim/world.js";
 
 export type InspectTarget =
   | { readonly kind: "cell"; readonly at: Point } //       whatever is there: building, belt, parcel
@@ -33,7 +34,9 @@ export interface Inspection {
 }
 
 /** What a kind does, one step finer than its archetype. The map draws a building from this. */
-export type BuildingShape = "producer" | "queue" | "topic" | "handler" | "router" | "external" | "deadLetter";
+export type BuildingShape = "producer" | "queue" | "topic" | "partitioned" | "handler" | "router" | "external" | "deadLetter";
+
+const brokerShapes: Readonly<Record<BrokerKind["delivery"], BuildingShape>> = { competing: "queue", fanout: "topic", partitioned: "partitioned" };
 
 /** Derived, never declared, so the shape always matches what the kind does. */
 export function shapeOf(kind: Kind): BuildingShape {
@@ -41,7 +44,7 @@ export function shapeOf(kind: Kind): BuildingShape {
     case "source":
       return "producer";
     case "broker":
-      return kind.delivery === "competing" ? "queue" : "topic";
+      return brokerShapes[kind.delivery];
     case "machine":
       return kind.recipes.length > 0 && kind.recipes.every((r) => r.ticks === 0 && r.emit.every((e) => e.kind === "forward")) ? "router" : "handler";
     case "sink":
@@ -53,6 +56,7 @@ const roleNames: Readonly<Record<BuildingShape, string>> = {
   producer: "Producer",
   queue: "Queue",
   topic: "Topic",
+  partitioned: "Partitioned queue",
   handler: "Handler",
   router: "Router",
   external: "External system",
@@ -77,8 +81,9 @@ function kindFacts(kind: Kind): Fact[] {
       }));
     case "broker":
       return [
-        { kind: "text", label: "Delivery", value: kind.delivery === "competing" ? "each event to one consumer" : "each event to every linked consumer" },
-        { kind: "count", label: "Capacity", value: kind.capacity },
+        { kind: "text", label: "Delivery", value: deliveryText[kind.delivery] },
+        ...(kind.delivery === "partitioned" ? [{ kind: "count" as const, label: "Partitions", value: kind.partitions }] : []),
+        { kind: "count", label: kind.delivery === "partitioned" ? "Capacity (shared)" : "Capacity", value: kind.capacity },
         { kind: "text", label: "When full", value: kind.whenFull === "block" ? "pushes back" : "drops" },
       ];
     case "machine":
@@ -101,6 +106,28 @@ function kindFacts(kind: Kind): Fact[] {
   }
 }
 
+const deliveryText: Readonly<Record<BrokerKind["delivery"], string>> = {
+  competing: "each event to one consumer",
+  fanout: "each event to every linked consumer",
+  partitioned: "each partition to one consumer, in order",
+};
+
+/** Which linked consumer owns which partitions, by the direction it sits in. */
+function ownershipFacts(sim: SimView, entity: EntityId, partitions: number): Fact[] {
+  const linked = sim.layout.topology.linkedSides.get(entity) ?? [];
+  const facing = sim.layout.placements.get(entity)?.facing;
+  if (linked.length === 0 || facing === undefined) return [{ kind: "text", label: "Consumers", value: "none linked: holding events" }];
+  const owners = partitionOwners(partitions, linked);
+  return linked.map((side): Fact => {
+    const owned = owners.flatMap((owner, p) => (owner === side ? [p] : []));
+    return {
+      kind: "text",
+      label: `Consumer (${sideDirection(facing, side)})`,
+      value: owned.length === 0 ? "idle: more consumers than partitions" : `partition${owned.length > 1 ? "s" : ""} ${owned.join(", ")}`,
+    };
+  });
+}
+
 function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
   const facts: Fact[] = [];
   if (sim.stalled.has(entity)) facts.push({ kind: "text", label: "Status", value: "stalled: cannot hand off" });
@@ -109,11 +136,8 @@ function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
       facts.push({ kind: "count", label: "Published", value: state.state.streams.reduce((n, s) => n + s.sent, 0) });
       break;
     case "broker":
-      facts.push({
-        kind: "count",
-        label: "Buffered",
-        value: state.state.delivery === "competing" ? state.state.buffer.length : [...state.state.buffers.values()].reduce((n, b) => n + b.length, 0),
-      });
+      facts.push({ kind: "count", label: "Buffered", value: broker.holding(state.state).length });
+      if (state.state.delivery === "partitioned") facts.push(...ownershipFacts(sim, entity, state.state.partitions));
       break;
     case "machine":
       state.state.slots.forEach((slot, i) => {
@@ -161,7 +185,8 @@ export function inspect(sim: SimView, target: InspectTarget): Inspection | null 
       if (type === undefined) return null;
       const fields = [...type.fields].map(([name, t]): Fact => ({ kind: "text", label: name, value: typeof t === "string" ? t : t.join(" | ") }));
       const key: Fact[] = type.key.length > 0 ? [{ kind: "text", label: "Business key", value: type.key.join(", ") }] : [];
-      return { title: type.id, doc: type.doc, role: "Event type", facts: [...fields, ...key], trace: null };
+      const partitionKey: Fact[] = type.partitionKey === null ? [] : [{ kind: "text", label: "Partition key", value: type.partitionKey }];
+      return { title: type.id, doc: type.doc, role: "Event type", facts: [...fields, ...key, ...partitionKey], trace: null };
     }
     case "event":
       return target.event >= 0 && target.event < sim.log.size ? eventInspection(sim, sim.log.get(target.event)) : null;

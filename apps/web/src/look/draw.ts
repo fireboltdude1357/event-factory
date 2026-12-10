@@ -23,6 +23,7 @@ const toys: Record<BuildingShape, string> = {
   producer: "#3a86ff",
   queue: "#9b5de5",
   topic: "#f15bb5",
+  partitioned: "#7b6cf6",
   handler: "#ffbe0b",
   router: "#00b4a8",
   external: "#43aa3b",

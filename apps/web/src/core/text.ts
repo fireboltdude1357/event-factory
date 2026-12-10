@@ -24,7 +24,7 @@ export function constraintText(pack: Pack, c: Constraint): string {
     case "maxLatency":
       return `${c.type === "any" ? "Every event" : c.type} arrives within ${c.ticks} ticks`
     case "inOrder":
-      return `${placeName(pack, c.at)} sees events in order`
+      return `${placeName(pack, c.at)} sees events in order${c.per === "partitionKey" ? " per key" : ""}`
   }
 }
 
