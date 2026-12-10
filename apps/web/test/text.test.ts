@@ -10,9 +10,10 @@ describe("spikeText", () => {
 })
 
 describe("barText", () => {
-  it("says how far short a run fell, or that it lasted but missed a goal", () => {
+  it("says how far short a run fell, that it broke a rule on the bar tick, or that it lasted but missed a goal", () => {
     expect(barText(600, 738, 600)).toBe("Past the level's bar of 600 ticks, so the level counts as complete.")
     expect(barText(null, 450, 600)).toBe("150 ticks short of the level's bar of 600.")
+    expect(barText(null, 600, 600)).toBe("A rule broke at tick 600, the level's bar, so the level is not complete.")
     expect(barText(null, 1248, 600)).toBe("Past the level's bar of 600 ticks, but not every goal was met at tick 600, so the level is not complete.")
   })
 })
