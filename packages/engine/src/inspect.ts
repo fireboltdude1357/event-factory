@@ -2,7 +2,7 @@
 // from the pack, so a ported game documents the company's real system.
 
 import type { EntityId, EventId, EventTypeId, KindId } from "./ids.js";
-import type { BrokerKind, Kind, Point } from "./pack/model.js";
+import type { BrokerKind, EventType, Kind, Point } from "./pack/model.js";
 import { broker, partitionOwners } from "./sim/archetypes/broker.js";
 import type { EntityState } from "./sim/archetypes/index.js";
 import type { EventRecord } from "./sim/event-log.js";
@@ -20,7 +20,16 @@ export type Fact =
   | { readonly kind: "text"; readonly label: string; readonly value: string }
   | { readonly kind: "count"; readonly label: string; readonly value: number }
   | { readonly kind: "event"; readonly label: string; readonly event: EventId } //  clickable
-  | { readonly kind: "payload"; readonly fields: readonly { readonly name: string; readonly value: string }[] };
+  | { readonly kind: "payload"; readonly fields: readonly { readonly name: string; readonly value: string }[] }
+  /** Schema history, oldest first. The last entry is the current version. `added` and `dropped` compare with the version before. */
+  | { readonly kind: "versions"; readonly versions: readonly VersionDiff[] };
+
+export interface VersionDiff {
+  readonly version: number;
+  readonly fields: readonly string[];
+  readonly added: readonly string[];
+  readonly dropped: readonly string[];
+}
 
 export interface Inspection {
   readonly title: string;
@@ -156,15 +165,37 @@ function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
   return facts;
 }
 
+/** Every declared version with its diff from the one before, or nothing for an event with a single field set. */
+function versionFacts(type: EventType): Fact[] {
+  const sets = [...type.versions];
+  if (sets.length < 2) return [];
+  const versions = sets.map(([version, fields], i): VersionDiff => {
+    const before = sets[i - 1]?.[1];
+    const names = [...fields.keys()];
+    return {
+      version,
+      fields: names,
+      added: before === undefined ? [] : names.filter((f) => !before.has(f)),
+      dropped: before === undefined ? [] : [...before.keys()].filter((f) => !fields.has(f)),
+    };
+  });
+  return [{ kind: "versions", versions }];
+}
+
 function eventInspection(sim: SimView, record: EventRecord): Inspection {
   const type = sim.pack.events.get(record.type);
   const t = trace(sim, record.id);
+  const older: Fact[] =
+    type !== undefined && record.version !== type.version
+      ? [{ kind: "text", label: "Schema", value: `v${record.version}, while producers now stamp v${type.version}` }]
+      : [];
   return {
     title: `${record.type} v${record.version}`,
     doc: type?.doc ?? "",
     role: "Event",
     facts: [
       { kind: "payload", fields: Object.entries(record.payload).map(([name, value]) => ({ name, value: String(value) })) },
+      ...older,
       { kind: "text", label: "Idempotency key", value: record.idempotencyKey },
       { kind: "event", label: "Correlation (root)", event: record.correlation },
       { kind: "text", label: "Produced by", value: sim.labelOf(record.producer) },
@@ -186,7 +217,7 @@ export function inspect(sim: SimView, target: InspectTarget): Inspection | null 
       const fields = [...type.fields].map(([name, t]): Fact => ({ kind: "text", label: name, value: typeof t === "string" ? t : t.join(" | ") }));
       const key: Fact[] = type.key.length > 0 ? [{ kind: "text", label: "Business key", value: type.key.join(", ") }] : [];
       const partitionKey: Fact[] = type.partitionKey === null ? [] : [{ kind: "text", label: "Partition key", value: type.partitionKey }];
-      return { title: type.id, doc: type.doc, role: "Event type", facts: [...fields, ...key, ...partitionKey], trace: null };
+      return { title: type.id, doc: type.doc, role: "Event type", facts: [...fields, ...key, ...partitionKey, ...versionFacts(type)], trace: null };
     }
     case "event":
       return target.event >= 0 && target.event < sim.log.size ? eventInspection(sim, sim.log.get(target.event)) : null;

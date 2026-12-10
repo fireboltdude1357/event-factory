@@ -99,7 +99,10 @@ function describe(t: Telemetry, nameOf: (entity: EntityId) => string, ofEvent: (
         who: nameOf(t.entity),
         verb: "failed on",
         event: ofEvent(t.event),
-        tail: `attempt ${t.attempt}, ${t.timing === "beforeEffect" ? "before its effect" : "after its effect ran"}`,
+        tail:
+          t.reason === "schema"
+            ? `its version has no "${t.field}"; no retry`
+            : `attempt ${t.attempt}, ${t.timing === "beforeEffect" ? "before its effect" : "after its effect ran"}`,
       }
     case "retrying":
       return { tone: "warn", who: nameOf(t.entity), verb: "will retry", event: ofEvent(t.event), tail: `at tick ${t.at}` }

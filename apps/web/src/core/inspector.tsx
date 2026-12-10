@@ -62,7 +62,43 @@ function FactRow({ fact, pack, onInspect }: { readonly fact: Fact; readonly pack
           ))}
         </>
       )
+    case "versions":
+      return <VersionHistory versions={fact.versions} />
   }
+}
+
+/** Each schema version, oldest first, with the fields it added and dropped. The last one is what producers stamp. */
+function VersionHistory({ versions }: { readonly versions: Extract<Fact, { kind: "versions" }>["versions"] }) {
+  return (
+    <div className="col-span-2 mt-2 space-y-1.5 border-t border-rule pt-2">
+      <p className="font-display text-sm font-semibold text-dim">Versions</p>
+      <ol className="space-y-1">
+        {versions.map((v, i) => (
+          <li key={v.version} className="grid grid-cols-[4.5rem_minmax(0,1fr)] gap-2">
+            <span className={i === versions.length - 1 ? "text-ink" : "text-dim"}>
+              v{v.version}
+              {i === versions.length - 1 && <span className="text-faint"> now</span>}
+            </span>
+            <span className="min-w-0 break-words font-mono text-[0.85em]">
+              {i === 0 ? (
+                v.fields.join(", ")
+              ) : (
+                <>
+                  {v.added.map((f) => (
+                    <span key={`+${f}`} className="mr-2 text-ok">+{f}</span>
+                  ))}
+                  {v.dropped.map((f) => (
+                    <span key={`-${f}`} className="mr-2 text-alarm">−{f}</span>
+                  ))}
+                  {v.added.length === 0 && v.dropped.length === 0 && <span className="text-dim">same fields</span>}
+                </>
+              )}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
 }
 
 function Pair({ label, children }: { readonly label: string; readonly children: ReactNode }) {
@@ -219,7 +255,11 @@ function TelemetryLine({ t, pack, onInspect }: { readonly t: Telemetry; readonly
         </>
       )
     case "failed":
-      return (
+      return t.reason === "schema" ? (
+        <>
+          attempt {t.attempt} failed at {at}: its version has no <code className="font-mono text-[0.85em]">{t.field}</code>, so it can never succeed and skips retries
+        </>
+      ) : (
         <>
           attempt {t.attempt} failed {t.timing === "afterEffect" ? "after its side effect" : "before its side effect"} at {at}
         </>

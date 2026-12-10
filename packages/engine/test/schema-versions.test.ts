@@ -1,6 +1,8 @@
 import { Effect, Exit } from "effect";
 import { describe, expect, it } from "vitest";
 import { createSim, loadPack, type EventId, type PackIssue, type Sim } from "../src/index.js";
+import { EventTypeId } from "../src/ids.js";
+import { inspect } from "../src/inspect.js";
 import { defineCatalog, definePack } from "../src/pack/authoring.js";
 import { belt, finish, load, nothing, tagged } from "./helpers.js";
 
@@ -131,6 +133,19 @@ describe("schema versions", () => {
     const delivered = tagged(sim.history, "delivered").map((t) => idOf(sim, t.event));
     expect(delivered.toSorted()).toEqual(["new-1", "old-1", "old-2", "old-3"]);
     expect(sim.metrics.duplicateIgnored).toBe(3);
+  });
+
+  it("shows an event type's versions with what each one added and dropped", () => {
+    const sim = play(["S>K"]);
+    expect(inspect(sim, { kind: "eventType", id: EventTypeId("Contact") })?.facts.filter((f) => f.kind === "versions")).toEqual([
+      {
+        kind: "versions",
+        versions: [
+          { version: 1, fields: ["id", "phone"], added: [], dropped: [] },
+          { version: 2, fields: ["id", "email"], added: ["email"], dropped: ["phone"] },
+        ],
+      },
+    ]);
   });
 
   it("without the upcaster, a consumer of v2 dead-letters every v1 contact on its missing field", () => {
