@@ -326,7 +326,7 @@ function TelemetryLine({ t, pack, onInspect }: { readonly t: Telemetry; readonly
     case "joined":
       return (
         <>
-          matched with <EventLink id={t.partner} pack={pack} onInspect={onInspect} /> at {at}
+          <EventLink id={t.event} pack={pack} onInspect={onInspect} /> matched with <EventLink id={t.partner} pack={pack} onInspect={onInspect} /> at {at}
         </>
       )
     case "expired":

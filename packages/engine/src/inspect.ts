@@ -102,11 +102,11 @@ function kindFacts(kind: Kind): Fact[] {
         ...kind.recipes.map((r): Fact => {
           const emits = r.emit.map((e) => (e.kind === "forward" ? `forwards to ${e.port.id}` : `produces ${e.type} on ${e.port.id}`)).join(", ") + ` (${r.ticks} ticks)`;
           if (r.join === null) return { kind: "text", label: `Consumes ${r.consume}`, value: emits };
-          const expired = r.join.expired.kind === "drop" ? "drops it" : `sends it to ${r.join.expired.port.id}`;
+          const expired = r.join.expired.kind === "drop" ? "drops" : `sends to ${r.join.expired.port.id}`;
           return {
             kind: "text",
             label: `Consumes ${r.consume}`,
-            value: `joins ${r.join.type} on ${r.join.on} within ${r.join.within} ticks, ${emits}. A half left unpaired ${expired}`,
+            value: `joins ${r.join.type} on ${r.join.on} within ${r.join.within} ticks, ${emits}. It ${expired} a half left unpaired.`,
           };
         }),
         { kind: "count", label: "Workers", value: kind.workers },
