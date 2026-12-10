@@ -263,12 +263,25 @@ describe("the per-key watermark", () => {
 });
 
 describe("per-key order of a produced event", () => {
+  const acker = (title: string, ticks: number) =>
+    ({
+      archetype: "machine",
+      title,
+      doc: "",
+      outputs: { out: "front" },
+      workers: 1,
+      recipes: [{ consume: "Msg", ticks, emit: [{ port: "out", produce: "Ack", copy: ["id"] }] }],
+      unmatched: "refuse",
+      failures: { maxAttempts: 1, exhausted: "drop" },
+    }) as const;
+
   // The source keys `Raw` on its unique id. A machine turns it into `Msg`, keyed on `conv`, before the broker.
   const restamped = defineCatalog({
     belt,
     events: {
       Raw: { doc: "", fields: { id: "string", conv: ["a", "b", "c", "d"] }, partitionKey: "id" },
       Msg: { doc: "", fields: { id: "string", conv: ["a", "b", "c", "d"] }, partitionKey: "conv" },
+      Ack: { doc: "", fields: { id: "string" } },
     },
     kinds: {
       Chat: {
@@ -292,12 +305,14 @@ describe("per-key order of a produced event", () => {
       Log: { archetype: "broker", title: "Log", doc: "", delivery: "partitioned", partitions: 2, capacity: 6, whenFull: "block" },
       Fast: consumer("Fast", 1),
       Slow: consumer("Slow", 5),
+      AckFast: acker("AckFast", 1),
+      AckSlow: acker("AckSlow", 5),
       Inbox: { archetype: "sink", title: "Inbox", doc: "", ticksPerEvent: 1, role: { kind: "external", dedupe: "none" } },
     },
   });
   const restampedMap = ["..>F>v", "SMB..v", "..>L>v", ".....K"];
 
-  const runRestamped = (broker: "Queue" | "Log"): Sim => {
+  const runRestamped = (broker: "Queue" | "Log", consumers: "forward" | "ack" = "forward"): Sim => {
     const pack = load(
       definePack({
         id: "restamped",
@@ -316,8 +331,8 @@ describe("per-key order of a produced event", () => {
               S: { kind: "Chat", facing: "east" },
               M: { kind: "Stamp", facing: "east" },
               B: { kind: broker, facing: "east" },
-              F: { kind: "Fast", facing: "east" },
-              L: { kind: "Slow", facing: "east" },
+              F: { kind: consumers === "forward" ? "Fast" : "AckFast", facing: "east" },
+              L: { kind: consumers === "forward" ? "Slow" : "AckSlow", facing: "east" },
               K: { kind: "Inbox", facing: "south" },
             },
             unlocked: ["belt"],
@@ -330,6 +345,16 @@ describe("per-key order of a produced event", () => {
     );
     return finish(createSim(pack, onlyLevel(pack)));
   };
+
+  it("checks an unkeyed event made after the broker by the key its cause was routed on", () => {
+    const competing = runRestamped("Queue", "ack");
+    expect(tagged(competing.history, "keyOutOfOrder").length).toBeGreaterThan(0);
+    expect(outcome(competing)).toEqual(lostToFirstConstraint);
+
+    const partitioned = runRestamped("Log", "ack");
+    expect(tagged(partitioned.history, "keyOutOfOrder")).toEqual([]);
+    expect(outcome(partitioned)).toEqual(won);
+  });
 
   it("groups by the key the broker routed on, not the root's", () => {
     const competing = runRestamped("Queue");

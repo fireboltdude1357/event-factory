@@ -1,7 +1,7 @@
 import { Tick, type EntityId, type IdempotencyKey } from "../../ids.js";
 import type { SinkKind } from "../../pack/model.js";
-import type { Parcel } from "../event-log.js";
-import type { Behaviour, Intent } from "./index.js";
+import type { EventRecord, Parcel } from "../event-log.js";
+import type { Behaviour, Intent, TickContext } from "./index.js";
 
 export interface SinkState {
   readonly busyUntil: Tick;
@@ -9,7 +9,7 @@ export interface SinkState {
   readonly seen: ReadonlySet<IdempotencyKey>;
   /** Highest root seq seen per source entity, for outOfOrder. */
   readonly lastSeq: ReadonlyMap<EntityId, number>;
-  /** Highest root seq seen per source entity and partition key value (`${source}:${JSON of the value}`, or `${source}:` without one), for keyOutOfOrder. The value is the delivered event's own partition key, else its root's. */
+  /** Highest root seq seen per source entity and order key (`${source}:${orderKey}`), for keyOutOfOrder. */
   readonly lastKeySeq: ReadonlyMap<string, number>;
   /** The parcel being applied. */
   readonly current: Parcel | null;
@@ -54,12 +54,8 @@ export const sink: Behaviour<SinkKind, SinkState> = {
         if (last !== undefined && seq < last) intents.push({ kind: "outOfOrder", per, parcel, expectedAfter: last, seq });
         return last === undefined || seq > last ? new Map(marks).set(group, seq) : marks;
       };
-      // The key is the one a partitioned broker routed this event by: its own
-      // type's partition key, or its root's when its type declares none.
-      const keyed = [event, root].find((e) => ctx.pack.events.get(e.type)?.partitionKey != null);
-      const partitionKey = keyed === undefined ? null : (ctx.pack.events.get(keyed.type)?.partitionKey ?? null);
       lastSeq = watch(lastSeq, source, "source");
-      lastKeySeq = watch(lastKeySeq, `${source}:${keyed === undefined || partitionKey === null ? "" : JSON.stringify(keyed.payload[partitionKey] ?? null)}`, "partitionKey");
+      lastKeySeq = watch(lastKeySeq, `${source}:${orderKey(event, ctx)}`, "partitionKey");
     }
     return { state: { ...done, seen: seen ? state.seen : new Set(state.seen).add(key), lastSeq, lastKeySeq }, intents, stalled: false };
   },
@@ -67,3 +63,18 @@ export const sink: Behaviour<SinkKind, SinkState> = {
   holding: (state) => (state.current === null ? [] : [state.current]),
   done: () => true,
 };
+
+/**
+ * The JSON of the partition key value nearest the event on its causal chain:
+ * its own type's, else its cause's, up to the root. Empty when no event on the
+ * chain has one. So an unkeyed event produced after a partitioned broker is
+ * checked by the key the broker routed its cause by, and a type that declares
+ * its own partition key is checked by that one.
+ */
+function orderKey(event: EventRecord, ctx: TickContext): string {
+  for (let at: EventRecord | null = event; at !== null; at = at.origin.kind === "caused" ? ctx.log.get(at.origin.by) : null) {
+    const field = ctx.pack.events.get(at.type)?.partitionKey ?? null;
+    if (field !== null) return JSON.stringify(at.payload[field] ?? null);
+  }
+  return "";
+}
