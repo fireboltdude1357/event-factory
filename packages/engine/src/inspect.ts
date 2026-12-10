@@ -2,11 +2,13 @@
 // from the pack, so a ported game documents the company's real system.
 
 import type { EntityId, EventId, EventTypeId, KindId } from "./ids.js";
-import type { Kind, Point } from "./pack/model.js";
+import type { BrokerKind, EventType, Kind, Point } from "./pack/model.js";
+import { broker, partitionOwners } from "./sim/archetypes/broker.js";
 import type { EntityState } from "./sim/archetypes/index.js";
+import type { BreakerState } from "./sim/archetypes/machine.js";
 import type { EventRecord } from "./sim/event-log.js";
 import { trace, type SimView, type Trace } from "./sim/sim.js";
-import { cellOf } from "./sim/world.js";
+import { cellOf, sideDirection } from "./sim/world.js";
 
 export type InspectTarget =
   | { readonly kind: "cell"; readonly at: Point } //       whatever is there: building, belt, parcel
@@ -19,7 +21,18 @@ export type Fact =
   | { readonly kind: "text"; readonly label: string; readonly value: string }
   | { readonly kind: "count"; readonly label: string; readonly value: number }
   | { readonly kind: "event"; readonly label: string; readonly event: EventId } //  clickable
-  | { readonly kind: "payload"; readonly fields: readonly { readonly name: string; readonly value: string }[] };
+  /** The event type at the version one event was stamped with. Clickable: it opens the type's fields and versions. */
+  | { readonly kind: "eventType"; readonly label: string; readonly id: EventTypeId; readonly version: number }
+  | { readonly kind: "payload"; readonly fields: readonly { readonly name: string; readonly value: string }[] }
+  /** Schema history, oldest first. The last entry is the current version. `added` and `dropped` compare with the version before. */
+  | { readonly kind: "versions"; readonly versions: readonly VersionDiff[] };
+
+export interface VersionDiff {
+  readonly version: number;
+  readonly fields: readonly string[];
+  readonly added: readonly string[];
+  readonly dropped: readonly string[];
+}
 
 export interface Inspection {
   readonly title: string;
@@ -33,7 +46,9 @@ export interface Inspection {
 }
 
 /** What a kind does, one step finer than its archetype. The map draws a building from this. */
-export type BuildingShape = "producer" | "queue" | "topic" | "handler" | "router" | "external" | "deadLetter";
+export type BuildingShape = "producer" | "queue" | "topic" | "partitioned" | "handler" | "router" | "external" | "deadLetter";
+
+const brokerShapes: Readonly<Record<BrokerKind["delivery"], BuildingShape>> = { competing: "queue", fanout: "topic", partitioned: "partitioned" };
 
 /** Derived, never declared, so the shape always matches what the kind does. */
 export function shapeOf(kind: Kind): BuildingShape {
@@ -41,7 +56,7 @@ export function shapeOf(kind: Kind): BuildingShape {
     case "source":
       return "producer";
     case "broker":
-      return kind.delivery === "competing" ? "queue" : "topic";
+      return brokerShapes[kind.delivery];
     case "machine":
       return kind.recipes.length > 0 && kind.recipes.every((r) => r.ticks === 0 && r.emit.every((e) => e.kind === "forward")) ? "router" : "handler";
     case "sink":
@@ -53,6 +68,7 @@ const roleNames: Readonly<Record<BuildingShape, string>> = {
   producer: "Producer",
   queue: "Queue",
   topic: "Topic",
+  partitioned: "Partitioned queue",
   handler: "Handler",
   router: "Router",
   external: "External system",
@@ -77,20 +93,35 @@ function kindFacts(kind: Kind): Fact[] {
       }));
     case "broker":
       return [
-        { kind: "text", label: "Delivery", value: kind.delivery === "competing" ? "each event to one consumer" : "each event to every linked consumer" },
-        { kind: "count", label: "Capacity", value: kind.capacity },
+        { kind: "text", label: "Delivery", value: deliveryText[kind.delivery] },
+        ...(kind.delivery === "partitioned" ? [{ kind: "count" as const, label: "Partitions", value: kind.partitions }] : []),
+        { kind: "count", label: kind.delivery === "partitioned" ? "Capacity (shared)" : "Capacity", value: kind.capacity },
         { kind: "text", label: "When full", value: kind.whenFull === "block" ? "pushes back" : "drops" },
       ];
     case "machine":
       return [
-        ...kind.recipes.map((r): Fact => ({
-          kind: "text",
-          label: `Consumes ${r.consume}`,
-          value: r.emit.map((e) => (e.kind === "forward" ? `forwards to ${e.port.id}` : `produces ${e.type} on ${e.port.id}`)).join(", ") + ` (${r.ticks} ticks)`,
-        })),
+        ...kind.recipes.map((r): Fact => {
+          const emits = r.emit.map((e) => (e.kind === "forward" ? `forwards to ${e.port.id}` : `produces ${e.type} on ${e.port.id}`)).join(", ") + ` (${r.ticks} ticks)`;
+          if (r.join === null) return { kind: "text", label: `Consumes ${r.consume}`, value: emits };
+          const expired = r.join.expired.kind === "drop" ? "drops" : `sends to ${r.join.expired.port.id}`;
+          return {
+            kind: "text",
+            label: `Consumes ${r.consume}`,
+            value: `joins ${r.join.type} on ${r.join.on} within ${r.join.within} ticks, ${emits}. It ${expired} a half left unpaired.`,
+          };
+        }),
         { kind: "count", label: "Workers", value: kind.workers },
         { kind: "count", label: "Max attempts", value: kind.failures.maxAttempts },
         { kind: "text", label: "When retries run out", value: kind.failures.exhausted.kind === "drop" ? "drops the event" : `sends it to ${kind.failures.exhausted.port.id}` },
+        ...(kind.failures.breaker === null
+          ? []
+          : [
+              {
+                kind: "text" as const,
+                label: "Circuit breaker",
+                value: `opens after ${kind.failures.breaker.opensAfter} failures in a row, then tries one probe every ${kind.failures.breaker.cooldown} ticks until one succeeds`,
+              },
+            ]),
       ];
     case "sink":
       return [
@@ -101,7 +132,29 @@ function kindFacts(kind: Kind): Fact[] {
   }
 }
 
-function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
+const deliveryText: Readonly<Record<BrokerKind["delivery"], string>> = {
+  competing: "each event to one consumer",
+  fanout: "each event to every linked consumer",
+  partitioned: "each partition to one consumer, in order",
+};
+
+/** Which linked consumer owns which partitions, by the direction it sits in. */
+function ownershipFacts(sim: SimView, entity: EntityId, partitions: number): Fact[] {
+  const linked = sim.layout.topology.linkedSides.get(entity) ?? [];
+  const facing = sim.layout.placements.get(entity)?.facing;
+  if (linked.length === 0 || facing === undefined) return [{ kind: "text", label: "Consumers", value: "none linked: holding events" }];
+  const owners = partitionOwners(partitions, linked);
+  return linked.map((side): Fact => {
+    const owned = owners.flatMap((owner, p) => (owner === side ? [p] : []));
+    return {
+      kind: "text",
+      label: `Consumer (${sideDirection(facing, side)})`,
+      value: owned.length === 0 ? "idle: more consumers than partitions" : `partition${owned.length > 1 ? "s" : ""} ${owned.join(", ")}`,
+    };
+  });
+}
+
+function liveFacts(sim: SimView, entity: EntityId, kind: Kind, state: EntityState): Fact[] {
   const facts: Fact[] = [];
   if (sim.stalled.has(entity)) facts.push({ kind: "text", label: "Status", value: "stalled: cannot hand off" });
   switch (state.archetype) {
@@ -109,20 +162,34 @@ function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
       facts.push({ kind: "count", label: "Published", value: state.state.streams.reduce((n, s) => n + s.sent, 0) });
       break;
     case "broker":
-      facts.push({
-        kind: "count",
-        label: "Buffered",
-        value: state.state.delivery === "competing" ? state.state.buffer.length : [...state.state.buffers.values()].reduce((n, b) => n + b.length, 0),
-      });
+      facts.push({ kind: "count", label: "Buffered", value: broker.holding(state.state).length });
+      if (state.state.delivery === "partitioned") facts.push(...ownershipFacts(sim, entity, state.state.partitions));
       break;
-    case "machine":
+    case "machine": {
+      if (kind.archetype === "machine" && kind.failures.breaker !== null) facts.push(breakerFact(state.state.breaker, kind.failures.breaker.opensAfter));
       state.state.slots.forEach((slot, i) => {
         if (slot.phase === "idle") return;
-        const parcel = slot.phase === "sending" ? (slot.outbox[0]?.parcel ?? slot.then?.parcel) : slot.parcel;
-        const attempt = slot.phase === "sending" ? "" : ` (attempt ${slot.attempt})`;
-        if (parcel !== undefined) facts.push({ kind: "event", label: `Worker ${i + 1}: ${slot.phase}${attempt}`, event: parcel.event });
+        const worker = `Worker ${i + 1}`;
+        const sending = slot.phase === "sending" ? slot.outbox[0] : undefined;
+        if (sending !== undefined) facts.push({ kind: "event", label: `${worker}: sending`, event: sending.parcel.event });
+        // A sending slot can still hold the inputs of the retry it goes to next.
+        const held = slot.phase === "sending" ? slot.then : slot;
+        if (held === null) return;
+        // "held" and "probing" name what the breaker does with the slot; the Breaker row says why.
+        const probing = state.state.breaker.state === "halfOpen" && state.state.breaker.probe === i && slot.phase === "working";
+        const phase = probing ? "probing" : slot.phase === "backoff" && slot.held ? "held" : slot.phase;
+        const label = slot.phase === "sending" ? `held for attempt ${held.attempt}` : `${phase} (attempt ${held.attempt})`;
+        facts.push({ kind: "event", label: `${worker}: ${label}`, event: held.parcel.event });
+        if (held.partner !== null) facts.push({ kind: "event", label: `${worker}: joined with`, event: held.partner.event });
       });
+      for (const pair of state.state.paired) {
+        facts.push({ kind: "event", label: "Paired, waiting for a worker", event: pair.parcel.event });
+        facts.push({ kind: "event", label: "Paired with", event: pair.partner.event });
+      }
+      for (const half of state.state.window) facts.push({ kind: "event", label: `Waiting until t${half.expiresAt - 1}`, event: half.parcel.event });
+      for (const half of state.state.outbox) facts.push({ kind: "event", label: "Expired, waiting to send", event: half.parcel.event });
       break;
+    }
     case "sink":
       if (state.state.current !== null) facts.push({ kind: "event", label: "Applying", event: state.state.current.event });
       facts.push({ kind: "count", label: "Keys seen", value: state.state.seen.size });
@@ -130,6 +197,34 @@ function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
       break;
   }
   return facts;
+}
+
+function breakerFact(breaker: BreakerState, opensAfter: number): Fact {
+  switch (breaker.state) {
+    case "closed":
+      return { kind: "text", label: "Breaker", value: `closed, ${breaker.failures} of ${opensAfter} failures in a row` };
+    case "open":
+      return { kind: "text", label: "Breaker", value: `open: refusing work until t${breaker.until}` };
+    case "halfOpen":
+      return { kind: "text", label: "Breaker", value: breaker.probe === null ? "half-open: the next job is its probe" : "half-open: one probe running, the rest wait" };
+  }
+}
+
+/** Every declared version with its diff from the one before, or nothing for an event with a single field set. */
+function versionFacts(type: EventType): Fact[] {
+  const sets = [...type.versions];
+  if (sets.length < 2) return [];
+  const versions = sets.map(([version, fields], i): VersionDiff => {
+    const before = sets[i - 1]?.[1];
+    const names = [...fields.keys()];
+    return {
+      version,
+      fields: names,
+      added: before === undefined ? [] : names.filter((f) => !before.has(f)),
+      dropped: before === undefined ? [] : [...before.keys()].filter((f) => !fields.has(f)),
+    };
+  });
+  return [{ kind: "versions", versions }];
 }
 
 function eventInspection(sim: SimView, record: EventRecord): Inspection {
@@ -141,8 +236,10 @@ function eventInspection(sim: SimView, record: EventRecord): Inspection {
     role: "Event",
     facts: [
       { kind: "payload", fields: Object.entries(record.payload).map(([name, value]) => ({ name, value: String(value) })) },
+      { kind: "eventType", label: "Schema", id: record.type, version: record.version },
       { kind: "text", label: "Idempotency key", value: record.idempotencyKey },
       { kind: "event", label: "Correlation (root)", event: record.correlation },
+      ...(record.origin.kind === "caused" && record.origin.joined !== undefined ? [{ kind: "event" as const, label: "Joined with", event: record.origin.joined }] : []),
       { kind: "text", label: "Produced by", value: sim.labelOf(record.producer) },
       { kind: "count", label: "Created at tick", value: record.createdAt },
     ],
@@ -161,7 +258,8 @@ export function inspect(sim: SimView, target: InspectTarget): Inspection | null 
       if (type === undefined) return null;
       const fields = [...type.fields].map(([name, t]): Fact => ({ kind: "text", label: name, value: typeof t === "string" ? t : t.join(" | ") }));
       const key: Fact[] = type.key.length > 0 ? [{ kind: "text", label: "Business key", value: type.key.join(", ") }] : [];
-      return { title: type.id, doc: type.doc, role: "Event type", facts: [...fields, ...key], trace: null };
+      const partitionKey: Fact[] = type.partitionKey === null ? [] : [{ kind: "text", label: "Partition key", value: type.partitionKey }];
+      return { title: type.id, doc: type.doc, role: "Event type", facts: [...fields, ...key, ...partitionKey, ...versionFacts(type)], trace: null };
     }
     case "event":
       return target.event >= 0 && target.event < sim.log.size ? eventInspection(sim, sim.log.get(target.event)) : null;
@@ -172,7 +270,7 @@ export function inspect(sim: SimView, target: InspectTarget): Inspection | null 
       const kind = sim.pack.kinds.get(placed.build.id);
       const state = sim.entities.get(target.entity);
       if (kind === undefined || state === undefined) return null;
-      return { title: kind.title, doc: kind.doc, role: roleOf(kind), facts: [...liveFacts(sim, target.entity, state), ...kindFacts(kind)], trace: null };
+      return { title: kind.title, doc: kind.doc, role: roleOf(kind), facts: [...liveFacts(sim, target.entity, kind, state), ...kindFacts(kind)], trace: null };
     }
     case "cell": {
       const { x, y } = target.at;

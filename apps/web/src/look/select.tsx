@@ -1,15 +1,24 @@
 import type { Pack } from "@event-factory/engine"
 import { Still } from "../core/board"
 import { Markdown } from "../core/markdown"
-import { parOf, useProgress } from "../core/progress"
+import { parOf, useBestRuns, useProgress } from "../core/progress"
 import { startFrame } from "../core/stills"
 import { routeHash } from "../core/route"
 import { confettiColors } from "./draw"
 import { paint } from "./paint"
 
 /** The level list as a shelf of model kits: each level a boxed kit showing its starting board. */
-export function LevelSelect({ pack, onOpen, onEdit }: { readonly pack: Pack; readonly onOpen: (scenarioId: string) => void; readonly onEdit: () => void }) {
+export function LevelSelect({
+  pack,
+  onOpen,
+  onEdit,
+}: {
+  readonly pack: Pack
+  readonly onOpen: (scenarioId: string, endless?: boolean) => void
+  readonly onEdit: () => void
+}) {
   const progress = useProgress(pack)
+  const runs = useBestRuns(pack)
   const done = pack.scenarios.filter((s) => progress.has(s.id)).length
   const nextUp = pack.scenarios.find((s) => !progress.has(s.id))
   return (
@@ -44,8 +53,9 @@ export function LevelSelect({ pack, onOpen, onEdit }: { readonly pack: Pack; rea
             const par = parOf(pack, s)
             const upNext = s === nextUp
             const color = confettiColors[i % confettiColors.length] ?? "#3a86ff"
+            const run = runs.get(s.id)
             return (
-              <li key={s.id}>
+              <li key={s.id} className="flex flex-col gap-2.5">
                 <a
                   href={`#${routeHash({ kind: "level", id: s.id })}`}
                   data-level={s.id}
@@ -53,7 +63,7 @@ export function LevelSelect({ pack, onOpen, onEdit }: { readonly pack: Pack; rea
                     e.preventDefault()
                     onOpen(s.id)
                   }}
-                  className={`toy-key group relative flex h-full flex-col overflow-hidden bg-panel ${upNext ? "ring-4 ring-[#ffd60a] ring-offset-2 ring-offset-transparent" : ""}`}
+                  className={`toy-key group relative flex flex-1 flex-col overflow-hidden bg-panel ${upNext ? "ring-4 ring-[#ffd60a] ring-offset-2 ring-offset-transparent" : ""}`}
                   style={{ borderRadius: 22 }}
                 >
                   <div className="flex items-center justify-between border-b-[3px] border-ink px-4 py-2" style={{ background: color }}>
@@ -89,6 +99,24 @@ export function LevelSelect({ pack, onOpen, onEdit }: { readonly pack: Pack; rea
                     </div>
                   </div>
                 </a>
+                {s.endless && (
+                  // Beside the card, not inside it: a link cannot hold another link.
+                  <a
+                    href={`#/${encodeURIComponent(s.id)}/endless`}
+                    data-endless={s.id}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      onOpen(s.id, true)
+                    }}
+                    className="toy-key flex items-center justify-between gap-3 bg-ink px-4 py-2.5 text-panel"
+                    style={{ borderRadius: 16 }}
+                  >
+                    <span className="font-display text-base font-bold">∞ Endless run</span>
+                    <span className="font-mono text-sm text-[#c9b89c]">
+                      {run === undefined ? "until a rule breaks" : <>best run <span className="font-bold text-[#ffd60a]">{run}</span> ticks</>}
+                    </span>
+                  </a>
+                )}
               </li>
             )
           })}

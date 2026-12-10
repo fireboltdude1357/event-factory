@@ -5,7 +5,7 @@
 
 // PackDeclSchema decodes a raw pack without resolving it, for tools that edit pack source such as the web level editor.
 export { loadPack, PackInvalid, PackDeclSchema, type PackIssue, type PackSource } from "./pack/load.js";
-export type { Pack, Scenario, Kind, EventType, Facing, OutSide, Point } from "./pack/model.js";
+export { spikeAt, type Pack, type Scenario, type Kind, type EventType, type Facing, type OutSide, type Point, type Traffic } from "./pack/model.js";
 
 export { checkScenario, type ScenarioVerdict } from "./check.js";
 export { createSim, runScenario, type Sim, type SimView, type RunReport, type Trace } from "./sim/sim.js";

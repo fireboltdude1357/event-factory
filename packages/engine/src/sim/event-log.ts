@@ -18,9 +18,10 @@ export type Origin =
   /**
    * `machineKind` is part of the key, so two handlers of one event produce
    * different keys. Two buildings of the same kind on two fanout branches
-   * share a key: they perform the same operation.
+   * share a key: they perform the same operation. A join names its second
+   * parent as `joined`. Key, correlation and root order follow `by`.
    */
-  | { readonly kind: "caused"; readonly by: EventId; readonly machineKind: KindId; readonly recipe: number; readonly emit: number };
+  | { readonly kind: "caused"; readonly by: EventId; readonly joined?: EventId; readonly machineKind: KindId; readonly recipe: number; readonly emit: number };
 
 export interface EventRecord {
   readonly id: EventId;
@@ -70,15 +71,29 @@ export interface EventLog {
   readonly size: number;
   append(draft: EventDraft, producer: EntityId, at: Tick): EventRecord;
   get(id: EventId): EventRecord;
+  /** Events this one caused. A join's product is listed under both of its parents. */
   children(id: EventId): readonly EventId[];
   /** Every event with this key, in creation order. */
   withKey(key: IdempotencyKey): readonly EventId[];
+  /**
+   * True when this event repeats work an earlier event with its key already
+   * did: a retry, a second run of the same operation, or a root emitted
+   * twice. An event with an ancestor that has its key continues the nearest
+   * such ancestor's operation, as an upcast does, even through steps of other
+   * types. It is a redo only when that ancestor was one, or when the ancestor
+   * was already continued once, as when a redelivered event is upcast a
+   * second time.
+   */
+  redoes(id: EventId): boolean;
 }
 
 export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): EventLog {
   const records: EventRecord[] = [];
   const children = new Map<EventId, EventId[]>();
   const byKey = new Map<IdempotencyKey, EventId[]>();
+  // Per event, whether it repeats earlier work. Events that already have a descendant with their own key.
+  const redo: boolean[] = [];
+  const continued = new Set<EventId>();
 
   const get = (id: EventId): EventRecord => {
     const record = records[id];
@@ -96,6 +111,24 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
     return origin.kind === "root"
       ? IdempotencyKey(`${origin.sourceKind}#${origin.stream}.${origin.n}`)
       : IdempotencyKey(`${get(origin.by).idempotencyKey}/${origin.machineKind}.${origin.recipe}.${origin.emit}`);
+  };
+
+  // The nearest ancestor with the event's key, through both parents of a join. No event older than the first with a key can
+  // have it, so the walk stops there. Of several, the newest is the nearest.
+  const parentsOf = (r: EventRecord): readonly EventId[] =>
+    r.origin.kind === "caused" ? (r.origin.joined === undefined ? [r.origin.by] : [r.origin.by, r.origin.joined]) : [];
+  const sameKeyAncestor = (record: EventRecord): EventRecord | null => {
+    const first = byKey.get(record.idempotencyKey)?.[0] ?? record.id;
+    let nearest: EventRecord | null = null;
+    const seen = new Set<EventId>();
+    for (let up = [...parentsOf(record)], id = up.pop(); id !== undefined; id = up.pop()) {
+      if (id < first || seen.has(id)) continue;
+      seen.add(id);
+      const at = get(id);
+      if (at.idempotencyKey !== record.idempotencyKey) up.push(...parentsOf(at));
+      else if (nearest === null || at.id > nearest.id) nearest = at;
+    }
+    return nearest;
   };
 
   return {
@@ -118,12 +151,19 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
       };
       records.push(record);
       if (origin.kind === "caused") push(children, origin.by, id);
+      if (origin.kind === "caused" && origin.joined !== undefined) push(children, origin.joined, id);
       push(byKey, record.idempotencyKey, id);
+      const ancestor = sameKeyAncestor(record);
+      if (ancestor !== null) {
+        redo[id] = (redo[ancestor.id] ?? false) || continued.has(ancestor.id);
+        continued.add(ancestor.id);
+      } else redo[id] = byKey.get(record.idempotencyKey)?.[0] !== id;
       return record;
     },
     get,
     children: (id) => children.get(id) ?? [],
     withKey: (key) => byKey.get(key) ?? [],
+    redoes: (id) => redo[id] ?? false,
   };
 }
 

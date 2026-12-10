@@ -79,6 +79,24 @@ const catalog = defineCatalog({
       whenBlocked: "wait",
     },
 
+    SaleDayStorefront: {
+      archetype: "source",
+      title: "Storefront (sale day)",
+      doc: "The web shop during a sale. It never stops taking orders. A checkout it cannot publish right away fails, and that customer is gone.",
+      glyph: "S",
+      emits: [
+        {
+          type: "OrderPlaced",
+          every: 8,
+          payloads: [
+            { weight: 3, values: { orderId: { seq: "sale-" }, region: "us", total: 4200 } },
+            { weight: 1, values: { orderId: { seq: "sale-" }, region: "eu", total: 1800 } },
+          ],
+        },
+      ],
+      whenBlocked: "drop",
+    },
+
     OrdersQueue: {
       archetype: "broker",
       delivery: "competing",
@@ -403,6 +421,60 @@ export default definePack({
             "..>>>P>>>>..",
             "............",
             "............",
+          ],
+          legend: { P: { kind: "PaymentService", facing: "east" } },
+        },
+      ],
+    },
+
+    {
+      id: "sale-day",
+      title: "Sale day",
+      brief: "A sale is on. Every so often traffic spikes, and each spike is bigger than the last. Charge every order within 40 ticks and drop no checkout. Survive to the end of the shift, then see how long the line lasts in an endless run.",
+      debrief:
+        "A queue in front of several consumers soaks up a spike and spreads it over workers that run side by side. One consumer keeps up on a quiet day and falls behind the moment traffic doubles.",
+      seed: 8,
+      maxTicks: 600,
+      endless: true,
+      traffic: { every: 120, length: 50, factor: 2, growth: 0.5 },
+      map: [
+        "..............",
+        "..............",
+        ".S..........L.",
+        "..............",
+        "..............",
+      ],
+      legend: { S: { kind: "SaleDayStorefront", facing: "east" }, L: { kind: "Ledger", facing: "east" } },
+      unlocked: ["belt", "OrdersQueue", "PaymentService"],
+      budget: { PaymentService: 3 },
+      goals: [{ deliver: 60, type: "PaymentCaptured", at: "Ledger" }],
+      constraints: [{ kind: "noLoss" }, { kind: "maxLatency", ticks: 40, type: "PaymentCaptured" }],
+      hints: [
+        { when: { tick: 120 }, text: "Traffic is spiking. Watch the belt in front of PaymentService: is it filling up?" },
+        { when: { on: "dropped" }, text: "The storefront dropped a checkout because its belt was full. A queue and more PaymentServices take orders faster." },
+      ],
+      solution: {
+        map: [
+          "...>>P>>>>>v..",
+          "...^.......v..",
+          "..>Q>P>>>>>>..",
+          "...v.......^..",
+          "...>>P>>>>>^..",
+        ],
+        legend: {
+          Q: { kind: "OrdersQueue", facing: "east" },
+          P: { kind: "PaymentService", facing: "east" },
+        },
+      },
+      counterexamples: [
+        {
+          why: "One PaymentService keeps up between spikes. In the first spike orders arrive faster than it charges them, its belt backs up to the storefront, and the storefront drops a checkout.",
+          map: [
+            "..............",
+            "..............",
+            "..>>>P>>>>>>..",
+            "..............",
+            "..............",
           ],
           legend: { P: { kind: "PaymentService", facing: "east" } },
         },

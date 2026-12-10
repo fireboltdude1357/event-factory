@@ -25,12 +25,12 @@ Preconditions: the dev server is up and Doctor passes. Each browser context star
 - **Open.** `page.locator("a[data-level]").nth(i).click()`. `canvas[data-cell]` appears.
 - **Bad hash.** `page.goto(url + "#%E0")`. The level list still shows every link.
 - **Solve.** Click `Show solution`, then `Play`, then `8×`. Wait for the heading starting `Level complete`. The goals on the work order read full, for example `12/12`.
-- **Not progress.** After every solution has been watched, the list still reads `0 of 4 levels complete`.
+- **Not progress.** After every solution has been watched, the list still reads `0 of 5 levels complete`.
 - **Lose, then fix.** On `Your first event`, drag a belt from `(2, 1)` to `(9, 1)` and play at `8×`. The card reads `Level lost`. Click `Fix and retry`, pick `PaymentService`, click `(5, 1)` and play. The card reads `Level complete`, which proves the belts were kept.
 - **Script.** `drive.mjs --flow levels` and `--flow retry`.
 
 ## Gotchas
 
 - `Play` is disabled once a level has finished. `Restart` or `Fix and retry` re-enables it.
-- At `8×` a short level finishes in about a second, so take mid-run screenshots at `1×`.
+- At `8×` a short level finishes in about a second, so take mid-run screenshots at `1×`. `Sale day` always runs its full 600 ticks, about 8 seconds at `8×`.
 - On a phone a finished level hides the tray and console to make room for the result card. `Run it again`, `Fix and retry` and `Clear the map` on the card bring them back.

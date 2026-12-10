@@ -7,7 +7,7 @@ import { eraser, speeds, useLevel, useSession, type LevelController, type Outcom
 import { useEventLog, type LogLine } from "../core/log"
 import { Markdown } from "../core/markdown"
 import { setMuted, useMuted } from "../core/sound"
-import { constraintText, goalParts } from "../core/text"
+import { barText, constraintText, goalParts, ticksText } from "../core/text"
 import { paint, paintIcon } from "./paint"
 
 const key = "toy-key font-display font-semibold"
@@ -30,12 +30,14 @@ const boardInsets: Insets = { top: 14, right: 14, bottom: 16, left: 14 }
 export type ExitTo = "levels" | "editor"
 
 /**
- * A playable level. A `draft` level comes from the editor: its back button
- * returns there, and winning it is not progress.
+ * A playable level, or its endless run when `endless`. A `draft` level comes
+ * from the editor: its back button returns there, and winning it is not progress.
+ * `onOpen` with `endless` switches the run on the same session and layout.
  */
 export function PlayLevel({
   pack,
   scenario,
+  endless = false,
   exitTo,
   onExit,
   onOpen,
@@ -43,12 +45,14 @@ export function PlayLevel({
 }: {
   readonly pack: Pack
   readonly scenario: Scenario
+  readonly endless?: boolean
   readonly exitTo: ExitTo
   readonly onExit: () => void
-  readonly onOpen: (scenarioId: string) => void
+  readonly onOpen: (scenarioId: string, endless?: boolean) => void
   readonly onEdit?: (() => void) | undefined
 }) {
   const session = useSession(pack, scenario)
+  useEffect(() => session?.setEndless(endless), [session, endless])
   return session ? <Playing pack={pack} scenario={scenario} session={session} exitTo={exitTo} onExit={onExit} onOpen={onOpen} onEdit={onEdit} /> : null
 }
 
@@ -73,7 +77,7 @@ function LevelScreen({
   readonly level: LevelController
   readonly exitTo: ExitTo
   readonly onExit: () => void
-  readonly onOpen: (scenarioId: string) => void
+  readonly onOpen: (scenarioId: string, endless?: boolean) => void
   readonly onEdit: (() => void) | undefined
 }) {
   const wide = useWide()
@@ -92,7 +96,11 @@ function LevelScreen({
           <span className="hidden text-sm sm:inline">{exitTo === "levels" ? "Levels" : "Editor"}</span>
         </button>
         <div className="toy-tape min-w-0 -rotate-1 px-3 py-1">
-          <p className="font-mono text-[0.7rem] font-bold uppercase leading-none tracking-widest text-dim">Level {String(level.number).padStart(2, "0")}</p>
+          <p className="whitespace-nowrap font-mono text-[0.7rem] font-bold uppercase leading-none tracking-widest text-dim">
+            Level {String(level.number).padStart(2, "0")}
+            {/* On a phone the HUD's "survived" already says so. */}
+            {level.endless && <span className="hidden sm:inline"> · endless run</span>}
+          </p>
           <h1 className="truncate font-display text-lg font-semibold leading-tight sm:text-xl">{scenario.title}</h1>
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -103,11 +111,11 @@ function LevelScreen({
             </button>
           )}
           <div className="toy-plastic flex items-baseline gap-1.5 bg-ink px-2.5 py-1 text-panel" style={{ borderRadius: 12 }}>
-            <span className="font-display text-[0.6rem] font-semibold uppercase tracking-widest text-[#ffd60a]">tick</span>
-            <span ref={level.tickLabel as RefObject<HTMLSpanElement>} className="inline-block min-w-[3ch] text-right font-mono text-lg font-bold leading-none">
+            <span className="font-display text-[0.6rem] font-semibold uppercase tracking-widest text-[#ffd60a]">{level.endless ? "survived" : "tick"}</span>
+            <span ref={level.tickLabel as RefObject<HTMLSpanElement>} data-ticks data-bar={scenario.maxTicks} className="inline-block min-w-[3ch] text-right font-mono text-lg font-bold leading-none">
               0
             </span>
-            <span className="hidden font-mono text-xs text-[#c9b89c] sm:inline">/ {scenario.maxTicks}</span>
+            <span className="hidden font-mono text-xs text-[#c9b89c] sm:inline">{level.endless ? "ticks" : `/ ${scenario.maxTicks}`}</span>
           </div>
           <button
             type="button"
@@ -129,6 +137,14 @@ function LevelScreen({
             style={wide ? undefined : { aspectRatio: `${scenario.width + 1.1} / ${scenario.height + 1.2}`, maxHeight: "40dvh" }}
           >
             <Board level={level} paint={paint} insets={boardInsets} maxCell={wide ? 104 : 64} />
+            {/* The draw loop shows this and writes the spike's factor into it while a traffic spike runs. */}
+            <span
+              ref={level.spikeLabel as RefObject<HTMLSpanElement>}
+              hidden
+              data-spike
+              className="toy-plastic pointer-events-none absolute left-2 top-2 z-10 whitespace-nowrap bg-[#ff5d5d] px-2 py-0.5 font-display text-xs font-bold uppercase tracking-wider text-white"
+              style={{ borderRadius: 10 }}
+            />
             {level.toast && (
               <p key={level.toast.id} role="status" className="ef-rise toy-plastic pointer-events-none absolute left-1/2 top-2 z-10 max-w-[90%] -translate-x-1/2 bg-[#ffe873] px-3 py-1 text-center text-sm font-semibold" style={{ borderRadius: 12 }}>
                 {level.toast.text}
@@ -139,7 +155,7 @@ function LevelScreen({
           {(wide || !level.outcome) && (
             <div className="flex min-w-0 flex-col gap-2.5 lg:flex-row lg:items-stretch lg:gap-3">
               <Tray level={level} />
-              <Console level={level} />
+              <Console level={level} onOpen={onOpen} />
             </div>
           )}
         </div>
@@ -187,8 +203,8 @@ function Tray({ level }: { readonly level: LevelController }) {
 
 const arrows = { north: "↑", east: "→", south: "↓", west: "←" } as const
 
-/** The control console: a big go button, step, the speed keys and the reset buttons. */
-function Console({ level }: { readonly level: LevelController }) {
+/** The control console: a big go button, step, the speed keys, the reset buttons and, on an endless level, the endless run switch. */
+function Console({ level, onOpen }: { readonly level: LevelController; readonly onOpen: (scenarioId: string, endless?: boolean) => void }) {
   const { snapshot } = level
   const playing = snapshot.clock === "playing"
   const finished = snapshot.status.kind === "finished"
@@ -227,6 +243,17 @@ function Console({ level }: { readonly level: LevelController }) {
         <button type="button" className={small} onClick={level.loadSolution}>
           Show solution
         </button>
+        {level.scenario.endless && (
+          <button
+            type="button"
+            aria-pressed={level.endless}
+            onClick={() => onOpen(level.scenario.id, !level.endless)}
+            className={`${key} px-2.5 py-1.5 text-sm ${level.endless ? "bg-ink text-[#ffd60a]" : "bg-panel text-ink"}`}
+            title="The same level with no time limit. It runs until a rule breaks."
+          >
+            ∞ Endless run
+          </button>
+        )}
       </div>
     </div>
   )
@@ -243,7 +270,7 @@ function WorkOrder({
   readonly level: LevelController
   readonly exitTo: ExitTo
   readonly onExit: () => void
-  readonly onOpen: (scenarioId: string) => void
+  readonly onOpen: (scenarioId: string, endless?: boolean) => void
   readonly wide: boolean
 }) {
   const [page, setPage] = useState<Page>("notes")
@@ -272,7 +299,12 @@ function WorkOrder({
           <p className="font-mono text-sm font-bold">No. {String(level.number).padStart(2, "0")}</p>
         </div>
 
-        {outcome && <Result level={level} outcome={outcome} exitTo={exitTo} onExit={onExit} onOpen={onOpen} />}
+        {outcome &&
+          (outcome.endless ? (
+            <EndlessResult level={level} outcome={outcome} run={outcome.endless} exitTo={exitTo} onExit={onExit} onOpen={onOpen} />
+          ) : (
+            <Result level={level} outcome={outcome} exitTo={exitTo} onExit={onExit} onOpen={onOpen} />
+          ))}
 
         <h2 className="mt-3 font-display text-xs font-semibold uppercase tracking-[0.18em] text-dim">To ship</h2>
         <ul className="mt-1.5 space-y-2">
@@ -500,7 +532,7 @@ function Result({
   readonly outcome: Outcome
   readonly exitTo: ExitTo
   readonly onExit: () => void
-  readonly onOpen: (scenarioId: string) => void
+  readonly onOpen: (scenarioId: string, endless?: boolean) => void
 }) {
   const primary = `${key} px-4 py-2 text-base text-white ${outcome.won ? "bg-[#2ec36b]" : "bg-[#ff5d5d]"}`
   const secondary = `${key} bg-panel px-3 py-1.5 text-sm text-ink`
@@ -516,7 +548,12 @@ function Result({
 
       {outcome.won ? (
         <>
-          <Ticks ticks={ticks} par={par} />
+          <Ticks
+            rows={[
+              { label: "Your line", value: ticks, color: "#3a86ff" },
+              ...(par === null ? [] : [{ label: "Reference", value: par, color: "#b9a98d" }]),
+            ]}
+          />
           <p className="mt-2 text-sm">
             {outcome.assisted
               ? "That was the reference solution. Clear the map and build your own."
@@ -579,24 +616,76 @@ function Result({
   )
 }
 
-const ticksText = (n: number) => `${n} ${n === 1 ? "tick" : "ticks"}`
-
-/** Your time and the reference time as two bars on the same scale. */
-function Ticks({ ticks, par }: { readonly ticks: number; readonly par: number | null }) {
-  const most = Math.max(ticks, par ?? 0, 1)
-  const row = (label: string, value: number, color: string) => (
-    <div className="grid grid-cols-[4.5rem_minmax(0,1fr)_3.5rem] items-center gap-2 text-sm">
-      <span className="font-semibold text-dim">{label}</span>
-      <div className="h-3.5 overflow-hidden rounded-full border-2 border-ink bg-raised">
-        <div className="h-full" style={{ width: `${(value / most) * 100}%`, background: color }} />
+/** An endless run's result: ticks survived against the player's best run and the level's bar. */
+function EndlessResult({
+  level,
+  outcome,
+  run,
+  exitTo,
+  onExit,
+  onOpen,
+}: {
+  readonly level: LevelController
+  readonly outcome: Outcome
+  readonly run: NonNullable<Outcome["endless"]>
+  readonly exitTo: ExitTo
+  readonly onExit: () => void
+  readonly onOpen: (scenarioId: string, endless?: boolean) => void
+}) {
+  const { ticks } = outcome
+  const passed = level.snapshot.passedAt !== null
+  return (
+    <div className="relative mt-5 rounded-xl border-[2.5px] border-ink bg-white/70 p-3 shadow-[3px_4px_0_rgba(42,31,23,0.25)]">
+      <div className={`toy-stamp toy-stamp-in pointer-events-none absolute -top-7 right-1 bg-white/30 px-2 py-0.5 font-display text-2xl font-bold uppercase tracking-wider ${passed ? "text-[#1f9d45]" : "text-[#d42a2a]"}`}>
+        {outcome.assisted ? "Sample" : passed ? "Survived" : "Returned"}
       </div>
-      <span className="text-right font-mono font-bold">{value}</span>
+      <h2 className="font-display text-2xl font-bold leading-tight text-ink">Endless run over</h2>
+      <p className="mt-1 font-display text-lg font-semibold" data-survived={ticks}>
+        Survived {ticksText(ticks)}
+      </p>
+      <p className="text-[0.95rem]">{outcome.reason}</p>
+      <Ticks
+        rows={[
+          { label: "This run", value: ticks, color: "#3a86ff" },
+          ...(run.best === null ? [] : [{ label: "Best run", value: run.best, color: "#ffbe0b" }]),
+          { label: "Level bar", value: run.bar, color: "#b9a98d" },
+        ]}
+      />
+      <p className="mt-2 text-sm">
+        {outcome.assisted
+          ? "That was the reference solution, so the run is not your best. Clear the map and build your own."
+          : barText(level.snapshot.passedAt, ticks, run.bar)}
+        {outcome.newBest && <span data-new-best className="ml-1.5 inline-block -rotate-2 rounded-md border-2 border-ink bg-[#ffd60a] px-1.5 font-display text-xs font-bold uppercase">Best run</span>}
+      </p>
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <button type="button" className={`${key} bg-[#2ec36b] px-4 py-2 text-base text-white`} onClick={level.restart}>
+          Run it again
+        </button>
+        <button type="button" className={`${key} bg-panel px-3 py-1.5 text-sm text-ink`} onClick={() => onOpen(level.scenario.id, false)}>
+          Back to the level
+        </button>
+        <button type="button" className={`${key} bg-panel px-3 py-1.5 text-sm text-ink`} onClick={onExit}>
+          {exitTo === "levels" ? "All levels" : "Back to editor"}
+        </button>
+      </div>
     </div>
   )
+}
+
+/** Tick counts as bars on one scale, such as your time against the reference time. */
+function Ticks({ rows }: { readonly rows: readonly { readonly label: string; readonly value: number; readonly color: string }[] }) {
+  const most = Math.max(1, ...rows.map((r) => r.value))
   return (
     <div className="mt-2 space-y-1 pr-1">
-      {row("Your line", ticks, "#3a86ff")}
-      {par !== null && row("Reference", par, "#b9a98d")}
+      {rows.map((r) => (
+        <div key={r.label} className="grid grid-cols-[4.5rem_minmax(0,1fr)_3.5rem] items-center gap-2 text-sm">
+          <span className="font-semibold text-dim">{r.label}</span>
+          <div className="h-3.5 overflow-hidden rounded-full border-2 border-ink bg-raised">
+            <div className="h-full" style={{ width: `${(r.value / most) * 100}%`, background: r.color }} />
+          </div>
+          <span className="text-right font-mono font-bold">{r.value}</span>
+        </div>
+      ))}
       <p className="text-right font-mono text-[0.7rem] uppercase tracking-widest text-faint">ticks</p>
     </div>
   )

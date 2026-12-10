@@ -16,8 +16,8 @@ const subscribeHash = (onChange: () => void) => {
   window.addEventListener("hashchange", onChange)
   return () => window.removeEventListener("hashchange", onChange)
 }
-const open = (scenarioId: string) => {
-  window.location.hash = routeHash({ kind: "level", id: scenarioId })
+const open = (scenarioId: string, endless = false) => {
+  window.location.hash = routeHash({ kind: endless ? "endless" : "level", id: scenarioId })
 }
 
 const edit = (from: string | null) => {
@@ -32,9 +32,19 @@ export function App() {
     const { from } = route
     return <Editor key={routeHash(route)} source={source.value} pack={pack} from={from} onExit={() => open(from ?? "")} />
   }
-  const scenario = route.kind === "level" ? pack.scenarios.find((s) => s.id === route.id) : undefined
+  const scenario = route.kind === "edit" ? undefined : pack.scenarios.find((s) => s.id === route.id)
+  // Keyed by level only, so switching to the endless run and back keeps the session and its layout.
   return scenario ? (
-    <PlayLevel key={scenario.id} pack={pack} scenario={scenario} exitTo="levels" onExit={() => open("")} onOpen={open} onEdit={() => edit(scenario.id)} />
+    <PlayLevel
+      key={scenario.id}
+      pack={pack}
+      scenario={scenario}
+      endless={route.kind === "endless"}
+      exitTo="levels"
+      onExit={() => open("")}
+      onOpen={open}
+      onEdit={() => edit(scenario.id)}
+    />
   ) : (
     <LevelSelect pack={pack} onOpen={open} onEdit={() => edit(null)} />
   )

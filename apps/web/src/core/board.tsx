@@ -1,8 +1,9 @@
-import type { RenderFrame, Scenario, Session } from "@event-factory/engine"
+import { spikeAt, type RenderFrame, type Scenario, type Session } from "@event-factory/engine"
 import { useEffect, useRef, type PointerEvent, type RefObject } from "react"
 import type { Fx, FxStore } from "./fx"
 import { createParcelTracker, facingBetween, linksOf, samePoint, stepsBetween, type Facing, type Links, type MovingParcel, type Point } from "./geometry"
 import type { Look } from "./level"
+import { spikeText } from "./text"
 
 /** What the active tool would do at the hovered cell. */
 export interface Ghost {
@@ -36,6 +37,8 @@ export interface BoardModel {
   readonly dirty: RefObject<boolean>
   readonly hover: RefObject<Point | null>
   readonly tickLabel: RefObject<HTMLElement | null>
+  /** Element the draw loop shows during a traffic spike, holding how many times as often sources emit. The editor has none. */
+  readonly spikeLabel?: RefObject<HTMLElement | null>
   /**
    * The picked tool, or null, when a click inspects. A `run` drag lays a belt
    * run that turns at corners, and a `paint` drag applies the tool to every
@@ -99,7 +102,7 @@ export function Board({
   readonly insets?: Insets
   readonly maxCell?: number
 }) {
-  const { session, scenario, fx, dirty, hover, tickLabel } = level
+  const { session, scenario, fx, dirty, hover, tickLabel, spikeLabel } = level
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const layout = useRef({ cell: minCell, ox: 0, oy: 0, width: 0, height: 0 })
@@ -190,6 +193,11 @@ export function Board({
         playing,
       })
       if (tickLabel.current) tickLabel.current.textContent = String(frame.tick)
+      if (spikeLabel?.current) {
+        const spike = spikeAt(scenario.traffic, frame.tick)
+        spikeLabel.current.hidden = spike === null
+        if (spike) spikeLabel.current.textContent = spikeText(spike.factor)
+      }
       // Counted so the verify drive can prove an idle map stops painting.
       cv.dataset.paints = String(++paints.current)
     })
@@ -199,7 +207,7 @@ export function Board({
       observer.disconnect()
       unsubscribe()
     }
-  }, [session, scenario, fx, dirty, hover, tickLabel, maxCell])
+  }, [session, scenario, fx, dirty, hover, tickLabel, spikeLabel, maxCell])
 
   const drag = useRef<{ last: Point; facing: Facing; changedLast: boolean } | null>(null)
 

@@ -1,7 +1,8 @@
 import type { Painter, Scene } from "../core/board"
+import type { BuildingLink } from "../core/geometry"
 import type { IconSubject } from "../core/icon"
 import { belts, crate, shapeIndex } from "./belts"
-import { block, building, tab, tags, woodBlock } from "./blocks"
+import { badges, block, building, tab, tags, woodBlock } from "./blocks"
 import { arrowHead, bad, gridLine, ink, key, line, mat, peg, rail, rubber, shadow, stroke, table, toyColor, tread, white } from "./draw"
 import { cursor, effects, ending } from "./effects"
 import { applyMotion, motionOf } from "./motion"
@@ -18,17 +19,22 @@ export const paint: Painter = (ctx, scene) => {
   const motion = motionOf(scene.fx)
   belts(ctx, scene.links.belts, c, frame.time / frame.ticksPerTile, motion)
 
-  for (const link of scene.links.buildings) {
-    const b = link.building
-    ctx.save()
-    ctx.translate((b.at.x + 0.5) * c, (b.at.y + 0.5) * c)
-    applyMotion(ctx, motion.get(key(b.at)), c)
-    building(ctx, c, link, frame.time)
-    ctx.restore()
+  // Each building draws centred on its cell, moving as its effect moves it.
+  const onBuildings = (draw: (link: BuildingLink) => void) => {
+    for (const link of scene.links.buildings) {
+      const b = link.building
+      ctx.save()
+      ctx.translate((b.at.x + 0.5) * c, (b.at.y + 0.5) * c)
+      applyMotion(ctx, motion.get(key(b.at)), c)
+      draw(link)
+      ctx.restore()
+    }
   }
+  onBuildings((link) => building(ctx, c, link, frame.time))
   cursor(ctx, scene)
   for (const p of scene.parcels) crate(ctx, p.x * c, p.y * c, c, p.parcel.color, shapeIndex(p.parcel.typeIndex), p.parcel.duplicate)
   for (const link of scene.links.buildings) tags(ctx, link, c)
+  onBuildings((link) => badges(ctx, c, link))
   effects(ctx, scene.fx, c)
   ctx.restore()
 

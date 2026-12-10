@@ -5,10 +5,11 @@
 import type { Result } from "effect";
 import type { EntityId, EventId, EventTypeId, KindId, ScenarioId, Tick } from "./ids.js";
 import { inspect as inspectSim, shapeOf, type BuildingShape, type InspectTarget, type Inspection } from "./inspect.js";
-import { countPlaced, type Facing, type Kind, type Pack, type Placement, type Point } from "./pack/model.js";
+import { countPlaced, type Facing, type Kind, type OutSide, type Pack, type Placement, type Point } from "./pack/model.js";
 import type { GoalProgress, Metrics, Status } from "./sim/objectives.js";
 import { createSim, type Sim } from "./sim/sim.js";
 import type { Telemetry, TelemetryOf, TelemetryTag } from "./sim/telemetry.js";
+import { partitionOwners } from "./sim/archetypes/broker.js";
 import type { EntityState } from "./sim/archetypes/index.js";
 import { cellOf, outSides, pointOf, sideDirection, type Command, type CommandRejected } from "./sim/world.js";
 
@@ -27,6 +28,13 @@ export interface SessionSnapshot {
   readonly palette: readonly { readonly id: KindId | "belt"; readonly title: string; readonly remaining: number | "unlimited" }[];
   /** Hints fired so far, newest last. */
   readonly hints: readonly string[];
+  /** An endless run: the level with no `maxTicks`, which ends only when a constraint breaks. */
+  readonly endless: boolean;
+  /**
+   * The tick an endless run reached the level's `maxTicks` with every goal met
+   * and no constraint broken, which a normal run counts as a win. Null before that.
+   */
+  readonly passedAt: Tick | null;
 }
 
 /** Everything the canvas draws. Built fresh per call from owned arrays; cheap at a few hundred parcels. */
@@ -63,6 +71,20 @@ export interface RenderFrame {
     readonly retry: { readonly attempt: number; readonly of: number; readonly wait: number } | null;
     /** A broker's fullest buffer as a share of its capacity, 0 to 1. Null for everything else. */
     readonly fill: number | null;
+    /**
+     * A partitioned broker's partitions in order: the absolute direction of the
+     * consumer that owns each one (null with no consumer linked) and how many
+     * buffered parcels belong to it. Null for everything else.
+     */
+    readonly partitions: readonly { readonly owner: Facing | null; readonly held: number }[] | null;
+    /** A join's halves waiting for their partner, oldest first, with the share of each window still left (1 to 0). Empty for everything else. */
+    readonly waiting: readonly { readonly event: EventId; readonly typeIndex: number; readonly color: string; readonly left: number }[];
+    /**
+     * A machine's breaker when it is not closed: open with the share of its
+     * cooldown still left (1 to 0), or half-open, probing or waiting for a
+     * probe. Null when closed or when the kind has no breaker.
+     */
+    readonly breaker: { readonly state: "open"; readonly left: number } | { readonly state: "halfOpen"; readonly probing: boolean } | null;
   }[];
   readonly belts: readonly { readonly entity: EntityId; readonly at: Point; readonly facing: Facing; readonly locked: boolean }[];
   /**
@@ -86,6 +108,7 @@ export interface RenderFrame {
   }[];
   /**
    * Short-lived markers from recent telemetry at the building that recorded it, newest first.
+   * An order violation shows only where one of the level's constraints watches its tag.
    * `id` is unique within a run, so a renderer can start an animation once per marker.
    * `color` is the event's color.
    */
@@ -108,6 +131,8 @@ export interface Session {
   rewind(): void;
   /** Loads the reference solution; used by the "show me" button and the e2e smoke. */
   loadSolution(): void;
+  /** Switches between the level and its endless run, back at tick 0 with the layout kept. Only for a scenario with `endless`. */
+  setEndless(on: boolean): void;
 
   /** Current picture, interpolated between ticks from the session's own clock. */
   frame(): RenderFrame;
@@ -115,6 +140,13 @@ export interface Session {
   inspect(target: InspectTarget): Inspection | null;
   /** The type of an event a telemetry record names, or null for an id this run never minted. */
   typeOf(event: EventId): EventTypeId | null;
+  /**
+   * Whether the game shows this record to the player. An order violation shows
+   * only where one of the level's `inOrder` constraints watches its tag, so
+   * harmless cross-key interleaving in a partitioned level stays quiet. Every
+   * other record shows. Metrics and constraints still count every record.
+   */
+  shows(t: Telemetry): boolean;
 
   /** For tutorials: typed by tag. Returns unsubscribe. */
   on<T extends TelemetryTag>(tag: T, listener: (t: TelemetryOf<T>) => void): () => void;
@@ -128,12 +160,30 @@ export interface SessionOptions {
   readonly ticksPerSecond?: number;
   /** Injected so tests can drive time. Default: requestAnimationFrame. */
   readonly frames?: (onFrame: (nowMs: number) => void) => () => void;
+  /** Start in the endless run. Ignored unless the scenario has `endless`. */
+  readonly endless?: boolean;
 }
 
 /** Most ticks one frame may run. A slow frame skips time instead of spiralling. */
 const maxTicksPerFrame = 8;
 const flashTicks = 8;
-const flashTags = ["emitted", "produced", "failed", "retrying", "dropped", "deadLettered", "delivered", "duplicateApplied", "duplicateIgnored", "outOfOrder"] as const satisfies readonly TelemetryTag[];
+const flashTags = [
+  "emitted",
+  "produced",
+  "failed",
+  "retrying",
+  "dropped",
+  "deadLettered",
+  "delivered",
+  "duplicateApplied",
+  "duplicateIgnored",
+  "outOfOrder",
+  "keyOutOfOrder",
+  "joined",
+  "expired",
+  "breakerOpened",
+  "breakerClosed",
+] as const satisfies readonly TelemetryTag[];
 
 /** Telemetry the map flashes. The canvas maps each one to a color. */
 export type FlashTag = (typeof flashTags)[number];
@@ -164,7 +214,7 @@ function progress(kind: Kind, entity: EntityState | undefined, now: number): Pro
   if (entity === undefined) return none;
   if (kind.archetype === "broker" && entity.archetype === "broker") {
     const s = entity.state;
-    const fullest = s.delivery === "competing" ? s.buffer.length : Math.max(0, ...[...s.buffers.values()].map((b) => b.length));
+    const fullest = s.delivery === "fanout" ? Math.max(0, ...[...s.buffers.values()].map((b) => b.length)) : s.buffer.length;
     return { ...none, fill: share(fullest / kind.capacity) };
   }
   if (kind.archetype === "sink" && entity.archetype === "sink") {
@@ -188,6 +238,26 @@ function progress(kind: Kind, entity: EntityState | undefined, now: number): Pro
   return none;
 }
 
+function breakerView(kind: Kind, entity: EntityState | undefined, now: number): RenderFrame["buildings"][number]["breaker"] {
+  if (kind.archetype !== "machine" || kind.failures.breaker === null || entity?.archetype !== "machine") return null;
+  const b = entity.state.breaker;
+  switch (b.state) {
+    case "closed":
+      return null;
+    case "open":
+      return { state: "open", left: share((b.until - now) / kind.failures.breaker.cooldown) };
+    case "halfOpen":
+      return { state: "halfOpen", probing: b.probe !== null };
+  }
+}
+
+function partitionLanes(entity: EntityState | undefined, linked: readonly OutSide[], facing: Facing): RenderFrame["buildings"][number]["partitions"] {
+  if (entity?.archetype !== "broker" || entity.state.delivery !== "partitioned") return null;
+  const held = new Array<number>(entity.state.partitions).fill(0);
+  for (const b of entity.state.buffer) held[b.partition] = (held[b.partition] ?? 0) + 1;
+  return partitionOwners(entity.state.partitions, linked).map((side, p) => ({ owner: side === null ? null : sideDirection(facing, side), held: held[p] ?? 0 }));
+}
+
 function isTag<T extends TelemetryTag>(t: Telemetry, tag: T): t is TelemetryOf<T> {
   return t.tag === tag;
 }
@@ -198,8 +268,19 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
   const ticksPerSecond = options.ticksPerSecond ?? 10;
   const typeOrder = new Map([...pack.events.keys()].map((id, i) => [id, i]));
   const frames = options.frames ?? animationFrames;
+  const watches = (tag: "outOfOrder" | "keyOutOfOrder", kind: KindId): boolean =>
+    scenario.constraints.some((c) => c.kind === "inOrder" && c.per === (tag === "outOfOrder" ? "source" : "partitionKey") && (c.at === "anyExternal" || c.at === kind));
 
-  let sim: Sim = createSim(pack, scenario);
+  let endless = scenario.endless && options.endless === true;
+  // An endless run is the same scenario with no time limit.
+  const played = () => (endless ? { ...scenario, maxTicks: Number.POSITIVE_INFINITY } : scenario);
+  let sim: Sim = createSim(pack, played());
+  let passedAt: Tick | null = null;
+  const shows = (t: Telemetry): boolean => {
+    if (t.tag !== "outOfOrder" && t.tag !== "keyOutOfOrder") return true;
+    const placed = sim.layout.placements.get(t.entity);
+    return placed?.build.kind === "building" && watches(t.tag, placed.build.id);
+  };
   let clock: SessionSnapshot["clock"] = "paused";
   let speed: SessionSnapshot["speed"] = 1;
   let stopFrames: (() => void) | null = null;
@@ -227,9 +308,11 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
       };
     }),
     hints,
+    endless,
+    passedAt,
   });
 
-  const visible = () => [sim, sim.status, sim.metrics, sim.layout, hints, clock, speed] as const;
+  const visible = () => [sim, sim.status, sim.metrics, sim.layout, hints, clock, speed, passedAt] as const;
   let shown = visible();
   let snapshot = build();
 
@@ -257,7 +340,11 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
   };
 
   const advance = (ticks: number) => {
-    for (let i = 0; i < ticks && sim.status.kind === "running"; i++) publish(sim.step());
+    for (let i = 0; i < ticks && sim.status.kind === "running"; i++) {
+      publish(sim.step());
+      // Only the deadline tick counts. A run short of a goal there has lost the level, as a normal run would.
+      if (endless && passedAt === null && sim.tick === scenario.maxTicks && sim.status.kind === "running" && sim.status.goals.every((g) => g.met)) passedAt = sim.tick;
+    }
     if (sim.status.kind === "finished") halt();
   };
 
@@ -276,7 +363,8 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
 
   const restart = () => {
     halt();
-    sim = createSim(pack, scenario);
+    sim = createSim(pack, played());
+    passedAt = null;
     hints = [];
     run++;
   };
@@ -339,6 +427,14 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
       restore(layout);
       refresh();
     },
+    setEndless(on) {
+      if (!scenario.endless || on === endless) return;
+      const layout = [...sim.layout.placements.values()];
+      endless = on;
+      restart();
+      restore(layout);
+      refresh();
+    },
     loadSolution() {
       restart();
       for (const p of scenario.solution) {
@@ -382,6 +478,21 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
             port: kind.archetype === "machine" ? (kind.ports.find((p) => p.side === side)?.id ?? null) : null,
           })),
           ...progress(kind, entity, sim.tick + fraction),
+          partitions: partitionLanes(entity, sim.layout.topology.linkedSides.get(placed.entity) ?? [], placed.facing),
+          breaker: breakerView(kind, entity, sim.tick + fraction),
+          waiting:
+            kind.archetype === "machine" && entity?.archetype === "machine"
+              ? entity.state.window.map((half) => {
+                  const type = sim.log.get(half.parcel.event).type;
+                  const span = (kind.recipes[half.recipe]?.join?.within ?? 0) + 1;
+                  return {
+                    event: half.parcel.event,
+                    typeIndex: typeOrder.get(type) ?? 0,
+                    color: pack.events.get(type)?.color ?? "#888888",
+                    left: share((half.expiresAt - sim.tick - fraction) / span),
+                  };
+                })
+              : [],
         });
       }
 
@@ -416,14 +527,18 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
         if (t === undefined || sim.tick - t.tick >= flashTicks) break;
         if (!isFlash(t)) continue;
         const placed = sim.layout.placements.get(t.entity);
-        if (placed !== undefined)
+        if (placed !== undefined && shows(t))
           flashes.push({ id: i, at: placed.at, tag: t.tag, age: sim.tick - t.tick, color: pack.events.get(sim.log.get(t.event).type)?.color ?? "#888888" });
       }
 
       return { run, tick: sim.tick, time: sim.tick + fraction, ticksPerTile: tpt, width: scenario.width, height: scenario.height, terrain: scenario.terrain, buildings, belts, parcels, flashes };
     },
 
-    inspect: (target) => inspectSim(sim, target),
+    inspect: (target) => {
+      const inspection = inspectSim(sim, target);
+      return inspection?.trace == null ? inspection : { ...inspection, trace: { ...inspection.trace, timeline: inspection.trace.timeline.filter(shows) } };
+    },
+    shows,
     typeOf: (event) => (event >= 0 && event < sim.log.size ? sim.log.get(event).type : null),
 
     on(tag, listener) {

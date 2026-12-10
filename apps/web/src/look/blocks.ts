@@ -1,7 +1,8 @@
 import type { BuildingShape } from "@event-factory/engine"
 import { angles, opposite, vectors, type Building, type BuildingLink, type Facing } from "../core/geometry"
 import type { Look } from "../core/level"
-import { arrowHead, bad, display, ink, line, rubber, shade, shadow, toyColor, warn, white } from "./draw"
+import { shapeIndex, token } from "./belts"
+import { arrowHead, bad, display, ink, line, ok, rubber, shade, shadow, toyColor, warn, white } from "./draw"
 
 /** A wall: a wooden building block with grain on its face. */
 export function woodBlock(ctx: CanvasRenderingContext2D, c: number) {
@@ -65,6 +66,23 @@ export function silhouette(ctx: CanvasRenderingContext2D, shape: BuildingShape, 
     case "queue":
       ctx.roundRect(-s / 2, -s * 0.42, s, s * 0.84, s * 0.12)
       return
+    case "partitioned": {
+      // A queue with its corners cut off, so it reads apart from a plain queue before color.
+      const w = s / 2
+      const h = s * 0.44
+      const k = s * 0.16
+      poly(ctx, [
+        [-w + k, -h],
+        [w - k, -h],
+        [w, -h + k],
+        [w, h - k],
+        [w - k, h],
+        [-w + k, h],
+        [-w, h - k],
+        [-w, -h + k],
+      ])
+      return
+    }
     case "topic":
       poly(ctx, [0, 1, 2, 3, 4, 5].map((k) => [Math.cos((k * Math.PI) / 3) * s * 0.55, Math.sin((k * Math.PI) / 3) * s * 0.55] as const))
       return
@@ -108,6 +126,7 @@ interface Live {
   readonly work: number | null
   readonly fill: number | null
   readonly time: number
+  readonly partitions: Building["partitions"]
 }
 
 const blockSize = 0.74
@@ -183,6 +202,45 @@ function motif(ctx: CanvasRenderingContext2D, c: number, s: number, look: Face, 
         ctx.lineWidth = lw
         ctx.stroke()
       }
+      break
+    }
+    case "partitioned": {
+      // One lane per partition (four at most). A lane fills with its share of the buffer, and its arrow points at
+      // the consumer that owns it, so linking a consumer visibly swings lanes over. A lane nobody owns is hollow.
+      stickerY = -s * 0.22
+      const lanes = live?.partitions ?? [null, null, null].map(() => ({ owner: null, held: 0 }))
+      const shown = lanes.slice(0, 4)
+      const total = lanes.reduce((n, l) => n + l.held, 0)
+      const w = s * 0.52
+      const gap = s * 0.03
+      const h = Math.min(s * 0.11, (s * 0.44 - gap * (shown.length - 1)) / shown.length)
+      const top = s * 0.38 - shown.length * h - (shown.length - 1) * gap
+      const x = -w / 2 - s * 0.1
+      const arrow = Math.max(h * 0.9, s * 0.075)
+      shown.forEach((lane, i) => {
+        const y = top + i * (h + gap)
+        ctx.beginPath()
+        ctx.roundRect(x, y, w, h, h / 2)
+        ctx.fillStyle = lane.owner === null ? "#efe6d2" : shade(color, 0.45)
+        ctx.fill()
+        const share = total === 0 || live?.fill == null ? 0 : (live.fill * lane.held) / total
+        if (share > 0) {
+          ctx.save()
+          ctx.clip()
+          ctx.fillStyle = live?.fill === 1 ? "#ffe066" : white
+          ctx.fillRect(x, y, w * Math.min(1, share * lanes.length), h)
+          ctx.restore()
+        }
+        ctx.strokeStyle = ink
+        ctx.lineWidth = lw
+        if (lane.owner === null) ctx.setLineDash([h * 0.4, h * 0.3])
+        ctx.beginPath()
+        ctx.roundRect(x, y, w, h, h / 2)
+        ctx.stroke()
+        ctx.setLineDash([])
+        if (lane.owner !== null) arrowHead(ctx, x + w + arrow * 1.6, y + h / 2, angles[lane.owner], arrow, white, true)
+      })
+      if (lanes.length > shown.length) pill(ctx, x + w, top - h, s, `×${lanes.length}`, white, ink)
       break
     }
     case "handler": {
@@ -352,43 +410,110 @@ export function building(ctx: CanvasRenderingContext2D, c: number, link: Buildin
   const color = toyColor(b)
   if (b.shape !== "producer") mouth(ctx, c, opposite(b.facing), link.fed)
   for (const out of link.outs) tab(ctx, c, out.facing, color, out.linked)
-  block(ctx, c, b, b.state, { work: b.work, fill: b.fill, time })
-
-  const s = c * blockSize
-  const d = depthOf(c)
-  const lw = Math.max(1, c * 0.025)
-  const corner = s * 0.46
-  const top = -d / 2 - corner
+  block(ctx, c, b, b.state, { work: b.work, fill: b.fill, time, partitions: b.partitions })
 
   if (b.locked) {
-    for (const sx of [-1, 1]) screw(ctx, sx * s * 0.36, -d / 2 + (b.shape === "router" ? 0 : s * 0.3), c * 0.045, lw)
+    const s = c * blockSize
+    for (const sx of [-1, 1]) screw(ctx, sx * s * 0.36, -depthOf(c) / 2 + (b.shape === "router" ? 0 : s * 0.3), c * 0.045, Math.max(1, c * 0.025))
   }
+}
+
+/**
+ * A building's status badges, centred on the building like `building`. The painter draws them after every
+ * building, crate and tag, because they can reach into the cell above, where a later neighbour would hide them.
+ */
+export function badges(ctx: CanvasRenderingContext2D, c: number, link: BuildingLink) {
+  const b = link.building
+  const d = depthOf(c)
+  const lw = Math.max(1, c * 0.025)
+  const corner = c * blockSize * 0.46
+  // Status badges sit above whatever takes the top edge, the title or a join's shelf, so neither hides them.
+  const top = b.waiting.length > 0 ? shelfBottom(link, c) - shelfHeight * c - c * 0.17 : -d / 2 - corner - (titleOnTop(link) && c >= titleMinCell ? c * 0.3 : 0)
+  const r = c * 0.13
+  // A tag beside a timer ends left of it, however wide the smallest font makes the tag.
+  const besideTimer = (x: number, text: string) => Math.min(x, corner - r - lw * 2 - pillWidth(ctx, c, text) / 2)
 
   let right = 0
-  if (b.retry) {
+  // An open breaker's timer is its cooldown, and its tag replaces the retry's: nothing retries until it half-opens.
+  if (b.breaker?.state === "open") {
+    timer(ctx, corner, top, r, lw, b.breaker.left, bad)
+    pill(ctx, besideTimer(-corner * 0.8, "breaker open"), top, c, "breaker open", bad, white)
+    right = 1
+  } else if (b.retry) {
     // A kitchen timer: the wedge is the wait still to go. Its tag says which attempt is next.
-    const r = c * 0.13
-    ctx.fillStyle = white
-    ctx.strokeStyle = ink
-    ctx.lineWidth = lw * 1.2
-    ctx.beginPath()
-    ctx.arc(corner, top, r, 0, Math.PI * 2)
-    ctx.fill()
-    ctx.fillStyle = warn
-    ctx.beginPath()
-    ctx.moveTo(corner, top)
-    ctx.arc(corner, top, r * 0.82, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * b.retry.wait)
-    ctx.closePath()
-    ctx.fill()
-    ctx.beginPath()
-    ctx.arc(corner, top, r, 0, Math.PI * 2)
-    ctx.stroke()
-    pill(ctx, -corner * 0.55, top, c, `try ${b.retry.attempt}/${b.retry.of}`, warn, ink)
+    const text = b.breaker?.state === "halfOpen" ? "half-open" : `try ${b.retry.attempt}/${b.retry.of}`
+    timer(ctx, corner, top, r, lw, b.retry.wait, warn)
+    pill(ctx, besideTimer(-corner * 0.55, text), top, c, text, warn, ink)
+    right = 1
+  } else if (b.breaker?.state === "halfOpen") {
+    pill(ctx, -corner * 0.55, top, c, "half-open", warn, ink)
     right = 1
   } else if (b.state === "failing") pill(ctx, -corner * 0.7, top, c, "!", bad, white)
   else if (b.state === "stalled") warning(ctx, -corner, top, c * 0.15, lw)
 
   if (b.load > 1) pill(ctx, corner, right ? -d / 2 + corner * 0.75 : top, c, String(b.load), white, ink)
+}
+
+/** A kitchen timer at `x, y`: the wedge is the share of the wait still to go. */
+function timer(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, lw: number, left: number, color: string) {
+  ctx.fillStyle = white
+  ctx.strokeStyle = ink
+  ctx.lineWidth = lw * 1.2
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.fill()
+  ctx.fillStyle = color
+  ctx.beginPath()
+  ctx.moveTo(x, y)
+  ctx.arc(x, y, r * 0.82, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left)
+  ctx.closePath()
+  ctx.fill()
+  ctx.beginPath()
+  ctx.arc(x, y, r, 0, Math.PI * 2)
+  ctx.stroke()
+}
+
+const shelfShown = 4
+const shelfHeight = 0.4
+
+/** Where a join's shelf bottom sits, from the building's centre: above the title when the title takes the top edge, so neither hides the other. */
+const shelfBottom = (link: BuildingLink, c: number) => (titleOnTop(link) && c >= titleMinCell ? -c * 0.63 : -c * 0.4)
+
+/**
+ * A join's waiting halves, oldest first, on a tray whose bottom edge is at
+ * `bottom`. The bar under each half is the share of its window still left.
+ */
+function shelf(ctx: CanvasRenderingContext2D, cx: number, bottom: number, waiting: Building["waiting"], c: number) {
+  const step = c * 0.26
+  const shown = waiting.slice(0, shelfShown)
+  const more = waiting.length > shelfShown
+  const w = (shown.length + (more ? 1 : 0)) * step + c * 0.06
+  const h = c * shelfHeight
+  const lw = Math.max(1, c * 0.022)
+  const left = cx - w / 2
+  ctx.fillStyle = shadow
+  ctx.beginPath()
+  ctx.roundRect(left + 2, bottom - h + 2, w, h, c * 0.07)
+  ctx.fill()
+  ctx.fillStyle = white
+  ctx.strokeStyle = ink
+  ctx.lineWidth = lw * 1.4
+  ctx.beginPath()
+  ctx.roundRect(left, bottom - h, w, h, c * 0.07)
+  ctx.fill()
+  ctx.stroke()
+  const y = bottom - h * 0.6
+  shown.forEach((half, i) => {
+    const x = left + c * 0.03 + step * (i + 0.5)
+    token(ctx, x, y, c * 0.72, half.color, shapeIndex(half.typeIndex))
+    const bar = step * 0.72
+    const by = bottom - h * 0.16
+    ctx.fillStyle = "rgba(42,31,23,0.25)"
+    ctx.fillRect(x - bar / 2, by - c * 0.022, bar, c * 0.044)
+    ctx.fillStyle = half.left < 0.25 ? warn : ok
+    ctx.fillRect(x - bar / 2, by - c * 0.022, bar * half.left, c * 0.044)
+  })
+  if (more) pill(ctx, left + c * 0.03 + step * (shelfShown + 0.5), y + h * 0.1, c * 0.7, `+${waiting.length - shelfShown}`, white, ink)
 }
 
 function screw(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, lw: number) {
@@ -423,10 +548,18 @@ function warning(ctx: CanvasRenderingContext2D, x: number, y: number, r: number,
   ctx.fillText("!", x, y + r * 0.22)
 }
 
-export function pill(ctx: CanvasRenderingContext2D, x: number, y: number, c: number, text: string, fill: string, color: string) {
-  const size = Math.max(9, Math.round(c * 0.15))
+const pillFont = (c: number) => Math.max(9, Math.round(c * 0.15))
+
+/** How wide `pill` draws `text` at cell size `c`. */
+function pillWidth(ctx: CanvasRenderingContext2D, c: number, text: string) {
+  const size = pillFont(c)
   ctx.font = `700 ${size}px ${display}`
-  const w = Math.max(size * 1.45, ctx.measureText(text).width + size * 0.75)
+  return Math.max(size * 1.45, ctx.measureText(text).width + size * 0.75)
+}
+
+export function pill(ctx: CanvasRenderingContext2D, x: number, y: number, c: number, text: string, fill: string, color: string) {
+  const size = pillFont(c)
+  const w = pillWidth(ctx, c, text)
   ctx.fillStyle = fill
   ctx.strokeStyle = ink
   ctx.lineWidth = Math.max(1.5, c * 0.028)
@@ -440,6 +573,12 @@ export function pill(ctx: CanvasRenderingContext2D, x: number, y: number, c: num
   ctx.fillText(text, x, y + size * 0.06)
 }
 
+/** The smallest cell size that shows building titles. */
+const titleMinCell = 44
+
+/** Whether a building's title moves to its top edge because something leaves or enters from below. */
+const titleOnTop = (link: BuildingLink) => link.outs.some((o) => o.facing === "south") || (link.building.shape !== "producer" && link.building.facing === "north")
+
 /**
  * Paper labels: a building's title on its front face, and port names when a
  * machine has more than one output. The title moves to the top edge when
@@ -450,8 +589,9 @@ export function tags(ctx: CanvasRenderingContext2D, link: BuildingLink, c: numbe
   const b = link.building
   const cx = (b.at.x + 0.5) * c
   const cy = (b.at.y + 0.5) * c
-  const below = link.outs.some((o) => o.facing === "south") || (b.shape !== "producer" && b.facing === "north")
-  if (c >= 44) label(ctx, cx, below ? cy - c * 0.5 : cy + c * 0.47, b.title, Math.max(10, Math.round(c * 0.145)), ink, c * 1.7)
+  const below = titleOnTop(link)
+  if (c >= titleMinCell) label(ctx, cx, below ? cy - c * 0.5 : cy + c * 0.47, b.title, Math.max(10, Math.round(c * 0.145)), ink, c * 1.7)
+  if (b.waiting.length > 0) shelf(ctx, cx, cy + shelfBottom(link, c), b.waiting, c)
   if (c < 30 || link.outs.filter((o) => o.port !== null).length < 2) return
   for (const out of link.outs) {
     if (out.port === null) continue

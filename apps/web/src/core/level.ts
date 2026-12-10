@@ -19,7 +19,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import type { BoardActions, Ghost } from "./board"
 import { createFx, type FxStore } from "./fx"
 import { samePoint, turn, type Facing, type Point } from "./geometry"
-import { parOf, recordWin } from "./progress"
+import { parOf, recordRun, recordWin, useBestRuns } from "./progress"
 import { play } from "./sound"
 import { lossText, rejectText } from "./text"
 
@@ -64,7 +64,14 @@ export interface Outcome {
   readonly debrief: string | null
   /** The reference solution was loaded, so this win is not the player's. */
   readonly assisted: boolean
+  /** A new fewest ticks for a win, or most ticks survived for an endless run. */
   readonly newBest: boolean
+  /**
+   * An endless run's result, or null for the level itself. `ticks` is then the
+   * ticks survived, `best` the player's best run so far (null before their first)
+   * and `bar` the level's `maxTicks`, which a normal run must survive to win.
+   */
+  readonly endless: { readonly best: number | null; readonly bar: number } | null
 }
 
 /** What the inspector shows: an engine target, or the pack's belt doc (the belt has no KindId). */
@@ -111,6 +118,10 @@ export interface LevelController {
   readonly hover: RefObject<Point | null>
   /** Text node the draw loop keeps at the current tick, so React does not re-render per tick. */
   readonly tickLabel: RefObject<HTMLElement | null>
+  /** Element the draw loop shows during a traffic spike, holding how many times as often sources emit. */
+  readonly spikeLabel: RefObject<HTMLElement | null>
+  /** This session runs the level's endless run. */
+  readonly endless: boolean
 }
 
 export const speeds = [1, 2, 4, 8] as const satisfies readonly SessionSnapshot["speed"][]
@@ -155,6 +166,8 @@ export function useLevel(pack: Pack, scenario: Scenario, session: Session, draft
   const dirty = useRef(true)
   const hover = useRef<Point | null>(null)
   const tickLabel = useRef<HTMLElement | null>(null)
+  const spikeLabel = useRef<HTMLElement | null>(null)
+  const bestRuns = useBestRuns(pack)
   const fx = useMemo(() => createFx(play), [])
 
   const titleOf = useCallback((id: KindId | "belt") => (id === "belt" ? pack.belt.title : (pack.kinds.get(id)?.title ?? id)), [pack])
@@ -332,7 +345,7 @@ export function useLevel(pack: Pack, scenario: Scenario, session: Session, draft
   }, [tool, session, toggle, step, pickTool, rotateTool, rotateAt])
 
   const par = useMemo(() => parOf(pack, scenario), [pack, scenario])
-  const { status } = snapshot
+  const { status, endless } = snapshot
   const finished = status.kind === "finished" ? status : null
 
   // The end of a level: start the map's ending, play its cue, and record a win the player earned.
@@ -342,8 +355,24 @@ export function useLevel(pack: Pack, scenario: Scenario, session: Session, draft
     fx.finish(won, performance.now())
     dirty.current = true
     play(won ? "won" : "lost")
-    if (won && !assisted && !draft) setNewBest(recordWin(pack, scenario, finished.at))
-  }, [finished, fx, assisted, draft, pack, scenario])
+    if (assisted || draft) return
+    if (won) setNewBest(recordWin(pack, scenario, finished.at))
+    else if (endless) setNewBest(recordRun(pack, scenario, finished.at))
+  }, [finished, fx, assisted, draft, pack, scenario, endless])
+
+  // Switching to the endless run or back restarts the session at tick 0.
+  const mode = useRef(endless)
+  useEffect(() => {
+    if (mode.current === endless) return
+    mode.current = endless
+    fresh()
+  }, [endless, fresh])
+
+  // An endless run that reaches the level's maxTicks with every goal met has won the level, as a normal run would.
+  const { passedAt } = snapshot
+  useEffect(() => {
+    if (passedAt !== null && !assisted && !draft) recordWin(pack, scenario, passedAt)
+  }, [passedAt, assisted, draft, pack, scenario])
 
   const goalsMet = snapshot.goals.filter((g) => g.met).length
   const metBefore = useRef(0)
@@ -369,6 +398,7 @@ export function useLevel(pack: Pack, scenario: Scenario, session: Session, draft
     debrief: finished.outcome.kind === "won" ? scenario.debrief : null,
     assisted,
     newBest,
+    endless: endless ? { best: bestRuns.get(scenario.id) ?? null, bar: scenario.maxTicks } : null,
   }
 
   return {
@@ -430,6 +460,8 @@ export function useLevel(pack: Pack, scenario: Scenario, session: Session, draft
     dirty,
     hover,
     tickLabel,
+    spikeLabel,
+    endless,
   }
 }
 
