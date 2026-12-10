@@ -167,12 +167,13 @@ Reconciler: {
 }
 ```
 
-- The machine takes events of both `consume` and `join.type`. Each one waits in the machine's window until an event of the other type with the same `on` value arrives. It pairs with the oldest such event. `on` must be a field both types have, with the same type, and the two types must differ.
+- The machine takes events of both `consume` and `join.type`. Each one waits in the machine's window until an event of the other type with the same `on` value arrives. It pairs with the oldest such event. `on` must be a field both types have in every version, with the same type, and the two types must differ.
 - A half waits at most `within` ticks after it arrives. If its partner arrives later than that, the half has expired, and `expired` drops it or routes it to a port. Set `within` longer than the slowest partner's delay, such as a bank's batch delay.
 - The window is separate from the workers. A joiner never refuses a half, so the partner always gets past the halves waiting ahead of it on the input belt. `workers` limits how many pairs are worked at once. A pair stops waiting when it meets, then waits for a free worker and works for `ticks`.
-- `copy` takes each field from the consumed event, or from the joined event when the consumed event lacks it. The produced event names the consumed event as its cause and the other as `joined`, so its key and correlation follow the consumed event.
+- `copy` takes each field from the consumed event, or from the joined event when the consumed event lacks it. Either side may supply it at any of its [versions](#schema-versions). At run time the pair fails with reason `schema` only when neither event's own version has a copied field. The produced event names the consumed event as its cause and the other as `joined`, so its key and correlation follow the consumed event.
 - A join recipe only produces. It has no `forward` and no `where`.
 - A failed pair retries as one job. When its retries run out, `exhausted` drops or routes both events. Faults read the consumed event: its type, its `where` fields and its key.
+- With several joiners behind one broker, both halves of a pair must reach the same joiner. A competing broker splits them, and the halves expire. Put a partitioned broker in front and give both event types the join field as `partitionKey`. That is co-partitioning. Without a `partitionKey`, each event is partitioned by its own idempotency key, and the halves still split.
 - A redelivered half arrives after its pair is done, waits, and expires. Put no publisher duplicates upstream of a join, or allow for the expired copies in the level's constraints.
 - The map draws waiting halves on a tray above the machine, with a bar for the window each has left. The `joined` and `expired` hint tags fire when halves pair and when one expires.
 

@@ -128,7 +128,7 @@ export const machine: Behaviour<MachineKind, MachineState> = {
       const parcels = slot.partner === null ? [slot.parcel] : [slot.parcel, slot.partner];
       // Before any fault roll. A schema failure can never succeed, so it skips
       // retries, mints nothing, and is not a fault a breaker counts (D9).
-      const missing = missingField(recipe, event);
+      const missing = missingField(recipe, event, joined);
       if (missing !== null) {
         intents.push({ kind: "fail", parcel: slot.parcel, attempt: slot.attempt, cause: { reason: "schema", timing: "beforeEffect", field: missing } });
         return exhaust(parcels, []);
@@ -233,11 +233,15 @@ function delay(kind: MachineKind, attempt: number): number {
   return backoff.kind === "fixed" ? backoff.ticks : backoff.ticks * 2 ** (attempt - 1);
 }
 
-/** The first field a recipe copies that the event lacks, or null. A payload holds exactly its own version's fields. */
-function missingField(recipe: Recipe, event: EventRecord): string | null {
+/**
+ * The first field a recipe copies that neither the event nor a join's partner
+ * has, or null. A payload holds exactly its own version's fields, and a join
+ * copies from the partner what the consumed event lacks.
+ */
+function missingField(recipe: Recipe, event: EventRecord, joined: EventRecord | null): string | null {
   for (const emit of recipe.emit) {
     if (emit.kind !== "produce") continue;
-    for (const field of emit.copy) if (!Object.hasOwn(event.payload, field)) return field;
+    for (const field of emit.copy) if (!Object.hasOwn(event.payload, field) && (joined === null || !Object.hasOwn(joined.payload, field))) return field;
   }
   return null;
 }

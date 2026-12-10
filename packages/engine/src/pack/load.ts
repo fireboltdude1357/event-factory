@@ -599,6 +599,12 @@ function resolveJoin(
   if (joined !== undefined && theirs === undefined) report(`${path}.on`, `${j.type} has no field "${j.on}"`);
   if (mine !== undefined && theirs !== undefined && !sameType(mine, theirs))
     report(`${path}.on`, `"${j.on}" is ${describeType(mine)} on ${consumeName} but ${describeType(theirs)} on ${j.type}`);
+  // A half reads its join value from its own version, so an old version without the field could never pair.
+  for (const [name, type] of [[consumeName, consumed], [j.type, joined]] as const) {
+    if (type === undefined || !type.fields.has(j.on)) continue;
+    for (const [version, fields] of type.versions)
+      if (!fields.has(j.on)) report(`${path}.on`, `${name} v${version} has no field "${j.on}"; every version of a joined type needs the join field`);
+  }
   integer(report, `${path}.within`, j.within, 1);
   return { type: EventTypeId(j.type), on: j.on, within: j.within, expired: disposal(`${path}.expired`, j.expired) };
 }

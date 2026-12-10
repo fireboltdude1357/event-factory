@@ -121,3 +121,50 @@ defineCatalog({
     },
   },
 });
+
+// Fine: `copy` reads `fee`, which only an older version of the joined event has.
+defineCatalog({
+  belt: base.belt,
+  events: {
+    Capture: { doc: "", fields: { id: "string", amount: "number" } },
+    Settlement: { doc: "", version: 2, fields: { id: "string" }, versions: { 1: { id: "string", fee: "number" } } },
+    Reconciled: { doc: "", fields: { id: "string", amount: "number", fee: "number" } },
+  },
+  kinds: {
+    M: {
+      ...machine,
+      recipes: [
+        {
+          consume: "Capture",
+          join: { type: "Settlement", on: "id", within: 10, expired: "drop" },
+          ticks: 1,
+          emit: [{ port: "out", produce: "Reconciled", copy: ["id", "amount", "fee"] }],
+        },
+      ],
+    },
+  },
+});
+
+// Copying a field no version of either event has.
+defineCatalog({
+  belt: base.belt,
+  events: {
+    Capture: { doc: "", fields: { id: "string", amount: "number" } },
+    Settlement: { doc: "", version: 2, fields: { id: "string" }, versions: { 1: { id: "string" } } },
+    Reconciled: { doc: "", fields: { id: "string", amount: "number", fee: "number" } },
+  },
+  kinds: {
+    M: {
+      ...machine,
+      recipes: [
+        {
+          consume: "Capture",
+          join: { type: "Settlement", on: "id", within: 10, expired: "drop" },
+          ticks: 1,
+          // @ts-expect-error no version of Capture or Settlement has fee
+          emit: [{ port: "out", produce: "Reconciled", copy: ["id", "amount", "fee"] }],
+        },
+      ],
+    },
+  },
+});

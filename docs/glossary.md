@@ -25,4 +25,5 @@
 - **Shape.** What a kind does, one step finer than its archetype: producer, queue, topic, partitioned queue, handler, router, external system or dead-letter queue. Derived from the kind, never declared. The map draws a building from it.
 - **Partition key.** The event field whose order matters, such as `accountId`, declared as `partitionKey` on the event type. Separate from the idempotency key, which names one business operation.
 - **Partition.** One of the `partitions` of a partitioned broker. An event's partition is a hash of its partition key value. Each partition belongs to one linked consumer, and that consumer gets its events in publish order.
+- **Co-partitioning.** Giving two event types the same partition key field, so a partitioned broker sends both halves of a join to the same consumer.
 - **Stalled.** A building that has work it cannot hand off, usually because its out side is full or has nothing linked.

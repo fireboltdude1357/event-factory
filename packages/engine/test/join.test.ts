@@ -321,18 +321,19 @@ describe("trace through a join", () => {
 });
 
 describe("loading a join", () => {
-  const issues = (recipe: Record<string, unknown>) => {
+  const events = {
+    Capture: { doc: "", fields: { paymentId: "string", amount: "number" } },
+    Settlement: { doc: "", fields: { paymentId: "string", settled: "number", amount: "string" } },
+    Reconciled: { doc: "", fields: { paymentId: "string", settled: "number" } },
+  };
+  const issues = (recipe: Record<string, unknown>, eventOverrides: Record<string, unknown> = {}) => {
     const decl = {
       id: "bad",
       title: "",
       doc: "",
       catalog: {
         belt,
-        events: {
-          Capture: { doc: "", fields: { paymentId: "string", amount: "number" } },
-          Settlement: { doc: "", fields: { paymentId: "string", settled: "number", amount: "string" } },
-          Reconciled: { doc: "", fields: { paymentId: "string", settled: "number" } },
-        },
+        events: { ...events, ...eventOverrides },
         kinds: {
           M: {
             archetype: "machine",
@@ -386,5 +387,210 @@ describe("loading a join", () => {
     expect(issues({ emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "nope"], set: { settled: 1 } }] })).toContain(
       `${at}.emit[0].copy[1]: Capture or Settlement has no field "nope"`,
     );
+  });
+
+  it("checks a join's copy against every version of both types", () => {
+    const fee = {
+      Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, versions: { 1: { paymentId: "string", settled: "number", fee: "number" } } },
+      Reconciled: { doc: "", fields: { paymentId: "string", settled: "number", fee: "number" } },
+    };
+    expect(issues({ emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "settled", "fee"] }] }, fee)).toEqual([]);
+  });
+
+  it("rejects a version of either type without the join field", () => {
+    const old = { Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, versions: { 1: { settled: "number" } } } };
+    expect(issues({}, old)).toEqual([`${at}.join.on: Settlement v1 has no field "paymentId"; every version of a joined type needs the join field`]);
+  });
+});
+
+// Capture v2 dropped `fee`, which settlement lines carry from v2 on. A join copies `fee` from whichever half has it.
+const versionedCatalog = defineCatalog({
+  belt,
+  events: {
+    Capture: { doc: "", version: 2, fields: { paymentId: "string", amount: "number" }, versions: { 1: { paymentId: "string", amount: "number", fee: "number" } } },
+    Settlement: { doc: "", version: 2, fields: { paymentId: "string", fee: "number" }, versions: { 1: { paymentId: "string" } } },
+    Reconciled: { doc: "", fields: { paymentId: "string", amount: "number", fee: "number" }, key: ["paymentId"] },
+  },
+  kinds: {
+    Batch: {
+      archetype: "source",
+      title: "Batch",
+      doc: "",
+      whenBlocked: "wait",
+      emits: [
+        // a-1: only the settlement line has fee. b-1: neither half has it. c-1: only the capture has it.
+        { type: "Capture", every: 1, count: 1, payloads: [{ values: { paymentId: { seq: "a-" }, amount: 100 } }] },
+        { type: "Capture", every: 1, count: 1, payloads: [{ values: { paymentId: { seq: "b-" }, amount: 100 } }] },
+        { type: "Capture", every: 1, count: 1, payloads: [{ version: 1, values: { paymentId: { seq: "c-" }, amount: 100, fee: 3 } }] },
+        { type: "Settlement", every: 1, count: 1, payloads: [{ values: { paymentId: { seq: "a-" }, fee: 2 } }] },
+        { type: "Settlement", every: 1, count: 1, payloads: [{ version: 1, values: { paymentId: { seq: "b-" } } }] },
+        { type: "Settlement", every: 1, count: 1, payloads: [{ version: 1, values: { paymentId: { seq: "c-" } } }] },
+      ],
+    },
+    Matcher: {
+      archetype: "machine",
+      title: "Matcher",
+      doc: "",
+      outputs: { out: "front", exceptions: "right" },
+      workers: 1,
+      recipes: [
+        {
+          consume: "Capture",
+          join: { type: "Settlement", on: "paymentId", within: 40, expired: { route: "exceptions" } },
+          ticks: 1,
+          emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "amount", "fee"] }],
+        },
+      ],
+      unmatched: "refuse",
+      failures: { maxAttempts: 3, backoff: { fixed: 1 }, exhausted: { route: "exceptions" } },
+    },
+    Ledger: { archetype: "sink", title: "Ledger", doc: "", accepts: ["Reconciled"], ticksPerEvent: 1, role: { kind: "external", dedupe: "idempotencyKey" } },
+    Exceptions: { archetype: "sink", title: "Exceptions", doc: "", ticksPerEvent: 1, role: { kind: "deadLetter" } },
+  },
+});
+
+describe("a join over schema versions", () => {
+  const sim = play(
+    load(
+      definePack({
+        id: "join-versions",
+        title: "",
+        doc: "",
+        catalog: versionedCatalog,
+        scenarios: [
+          {
+            id: "fees",
+            title: "",
+            brief: "",
+            seed: 1,
+            maxTicks: 300,
+            map: oneFeed,
+            legend: { S: { kind: "Batch", facing: "east" }, M: { kind: "Matcher", facing: "east" }, L: { kind: "Ledger", facing: "east" }, X: { kind: "Exceptions", facing: "south" } },
+            unlocked: ["belt"],
+            goals: [{ deliver: 2, type: "Reconciled", at: "Ledger" }],
+            solution: nothing(oneFeed),
+          },
+        ],
+      }),
+    ),
+  );
+
+  it("copies a field the consumed event's version lacks from its partner", () => {
+    expect(
+      reconciled(sim)
+        .map((e) => e.payload)
+        .sort((a, b) => String(a.paymentId).localeCompare(String(b.paymentId))),
+    ).toEqual([
+      { paymentId: "a-1", amount: 100, fee: 2 },
+      { paymentId: "c-1", amount: 100, fee: 3 },
+    ]);
+  });
+
+  it("fails a pair with reason schema only when neither half has a copied field, and parks both halves", () => {
+    const schema = tagged(sim.history, "failed").filter((t) => t.reason === "schema");
+    expect(schema.map((t) => [sim.log.get(t.event).payload.paymentId, t.reason === "schema" && t.field])).toEqual([["b-1", "fee"]]);
+    expect(tagged(sim.history, "retrying")).toEqual([]);
+    expect(
+      parked(sim)
+        .map((e) => [e.type, e.payload.paymentId])
+        .sort(),
+    ).toEqual([
+      ["Capture", "b-1"],
+      ["Settlement", "b-1"],
+    ]);
+  });
+});
+
+// Both halves name paymentId as their partition key, so a partitioned broker sends a capture and its settlement line to the same matcher.
+const coCatalog = (partitionKey: boolean) =>
+  defineCatalog({
+    belt,
+    events: {
+      Capture: { doc: "", fields: { paymentId: "string", amount: "number" }, ...(partitionKey ? { partitionKey: "paymentId" } : {}) },
+      Settlement: { doc: "", fields: { paymentId: "string", settled: "number" }, ...(partitionKey ? { partitionKey: "paymentId" } : {}) },
+      Reconciled: { doc: "", fields: { paymentId: "string", amount: "number", settled: "number" }, key: ["paymentId"] },
+    },
+    kinds: {
+      Batch: {
+        archetype: "source",
+        title: "Batch",
+        doc: "",
+        whenBlocked: "wait",
+        emits: [
+          { type: "Capture", every: 1, count: 9, payloads: [{ values: { paymentId: { seq: "p-" }, amount: 100 } }] },
+          { type: "Settlement", every: 1, count: 9, payloads: [{ values: { paymentId: { seq: "p-" }, settled: 98 } }] },
+        ],
+      },
+      Queue: { archetype: "broker", title: "Queue", doc: "", delivery: "competing", capacity: 6, whenFull: "block" },
+      Log: { archetype: "broker", title: "Log", doc: "", delivery: "partitioned", partitions: 4, capacity: 6, whenFull: "block" },
+      Matcher: {
+        archetype: "machine",
+        title: "Matcher",
+        doc: "",
+        outputs: { out: "front" },
+        workers: 1,
+        recipes: [
+          {
+            consume: "Capture",
+            join: { type: "Settlement", on: "paymentId", within: 60, expired: "drop" },
+            ticks: 1,
+            emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "amount", "settled"] }],
+          },
+        ],
+        unmatched: "refuse",
+        failures: { maxAttempts: 1, exhausted: "drop" },
+      },
+      Ledger: { archetype: "sink", title: "Ledger", doc: "", accepts: ["Reconciled"], ticksPerEvent: 1, role: { kind: "external", dedupe: "idempotencyKey" } },
+    },
+  });
+
+describe("co-partitioning", () => {
+  // The broker's left side feeds the top matcher, its right side the bottom one, and both merge into the ledger.
+  const map = [".>M>v", "SB..v", ".>M>v", "....L"];
+  const run = (broker: "Queue" | "Log", partitionKey: boolean) =>
+    play(
+      load(
+        definePack({
+          id: "co-partition",
+          title: "",
+          doc: "",
+          catalog: coCatalog(partitionKey),
+          scenarios: [
+            {
+              id: "two-matchers",
+              title: "",
+              brief: "",
+              seed: 5,
+              maxTicks: 400,
+              map,
+              legend: { S: { kind: "Batch", facing: "east" }, B: { kind: broker, facing: "east" }, M: { kind: "Matcher", facing: "east" }, L: { kind: "Ledger", facing: "south" } },
+              unlocked: ["belt"],
+              goals: [{ deliver: 9, type: "Reconciled", at: "Ledger" }],
+              solution: nothing(map),
+            },
+          ],
+        }),
+      ),
+    );
+  const acceptedBy = (sim: Sim, x: number, y: number) => tagged(sim.history, "accepted").filter((t) => t.entity === entityAt(sim, x, y));
+
+  it("misses pairs behind a competing queue and pairs every half behind a partitioned broker keyed on the join field", () => {
+    const competing = run("Queue", true);
+    const partitioned = run("Log", true);
+    for (const sim of [competing, partitioned]) {
+      expect(acceptedBy(sim, 2, 0).length).toBeGreaterThan(0);
+      expect(acceptedBy(sim, 2, 2).length).toBeGreaterThan(0);
+    }
+    expect(tagged(competing.history, "expired").length).toBeGreaterThan(0);
+    expect(reconciled(competing).length).toBeLessThan(9);
+    expect(tagged(partitioned.history, "expired")).toEqual([]);
+    expect(reconciled(partitioned)).toHaveLength(9);
+    expect(partitioned.status.kind === "finished" && partitioned.status.outcome).toEqual({ kind: "won" });
+  });
+
+  it("misses pairs behind a partitioned broker when the halves fall back to their own idempotency keys", () => {
+    const sim = run("Log", false);
+    expect(tagged(sim.history, "expired").length).toBeGreaterThan(0);
+    expect(reconciled(sim).length).toBeLessThan(9);
   });
 });
