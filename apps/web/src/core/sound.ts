@@ -37,6 +37,11 @@ const cues: Record<Cue, readonly Note[] | null> = {
   ],
   outOfOrder: [[277, 0, 0.12, 0.05, "square"]],
   keyOutOfOrder: [[277, 0, 0.12, 0.05, "square"]],
+  joined: [
+    [660, 0, 0.05, 0.04, "triangle"],
+    [990, 0.05, 0.08, 0.04, "triangle"],
+  ],
+  expired: [[294, 0, 0.15, 0.05, "square"]],
   placed: [
     [180, 0, 0.04, 0.09, "square"],
     [360, 0.02, 0.05, 0.05, "triangle"],

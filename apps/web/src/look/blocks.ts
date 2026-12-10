@@ -1,7 +1,8 @@
 import type { BuildingShape } from "@event-factory/engine"
 import { angles, opposite, vectors, type Building, type BuildingLink, type Facing } from "../core/geometry"
 import type { Look } from "../core/level"
-import { arrowHead, bad, display, ink, line, rubber, shade, shadow, toyColor, warn, white } from "./draw"
+import { shapeIndex, token } from "./belts"
+import { arrowHead, bad, display, ink, line, ok, rubber, shade, shadow, toyColor, warn, white } from "./draw"
 
 /** A wall: a wooden building block with grain on its face. */
 export function woodBlock(ctx: CanvasRenderingContext2D, c: number) {
@@ -448,6 +449,45 @@ export function building(ctx: CanvasRenderingContext2D, c: number, link: Buildin
   if (b.load > 1) pill(ctx, corner, right ? -d / 2 + corner * 0.75 : top, c, String(b.load), white, ink)
 }
 
+const shelfShown = 4
+
+/**
+ * A join's waiting halves, oldest first, on a tray whose bottom edge is at
+ * `bottom`. The bar under each half is the share of its window still left.
+ */
+function shelf(ctx: CanvasRenderingContext2D, cx: number, bottom: number, waiting: Building["waiting"], c: number) {
+  const step = c * 0.26
+  const shown = waiting.slice(0, shelfShown)
+  const more = waiting.length > shelfShown
+  const w = (shown.length + (more ? 1 : 0)) * step + c * 0.06
+  const h = c * 0.4
+  const lw = Math.max(1, c * 0.022)
+  const left = cx - w / 2
+  ctx.fillStyle = shadow
+  ctx.beginPath()
+  ctx.roundRect(left + 2, bottom - h + 2, w, h, c * 0.07)
+  ctx.fill()
+  ctx.fillStyle = white
+  ctx.strokeStyle = ink
+  ctx.lineWidth = lw * 1.4
+  ctx.beginPath()
+  ctx.roundRect(left, bottom - h, w, h, c * 0.07)
+  ctx.fill()
+  ctx.stroke()
+  const y = bottom - h * 0.6
+  shown.forEach((half, i) => {
+    const x = left + c * 0.03 + step * (i + 0.5)
+    token(ctx, x, y, c * 0.72, half.color, shapeIndex(half.typeIndex))
+    const bar = step * 0.72
+    const by = bottom - h * 0.16
+    ctx.fillStyle = "rgba(42,31,23,0.25)"
+    ctx.fillRect(x - bar / 2, by - c * 0.022, bar, c * 0.044)
+    ctx.fillStyle = half.left < 0.25 ? warn : ok
+    ctx.fillRect(x - bar / 2, by - c * 0.022, bar * half.left, c * 0.044)
+  })
+  if (more) pill(ctx, left + c * 0.03 + step * (shelfShown + 0.5), y + h * 0.1, c * 0.7, `+${waiting.length - shelfShown}`, white, ink)
+}
+
 function screw(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, lw: number) {
   ctx.fillStyle = "#e6e0d4"
   ctx.strokeStyle = ink
@@ -509,6 +549,8 @@ export function tags(ctx: CanvasRenderingContext2D, link: BuildingLink, c: numbe
   const cy = (b.at.y + 0.5) * c
   const below = link.outs.some((o) => o.facing === "south") || (b.shape !== "producer" && b.facing === "north")
   if (c >= 44) label(ctx, cx, below ? cy - c * 0.5 : cy + c * 0.47, b.title, Math.max(10, Math.round(c * 0.145)), ink, c * 1.7)
+  // Above the title when the title takes the top edge, so neither hides the other.
+  if (b.waiting.length > 0) shelf(ctx, cx, below && c >= 44 ? cy - c * 0.63 : cy - c * 0.4, b.waiting, c)
   if (c < 30 || link.outs.filter((o) => o.port !== null).length < 2) return
   for (const out of link.outs) {
     if (out.port === null) continue
