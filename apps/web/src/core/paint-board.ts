@@ -56,7 +56,7 @@ export function usePaintBoard(editor: EditorController, pack: Pack): PaintBoard 
   }, [toast])
 
   const pieces = useMemo((): readonly PieceItem[] => {
-    const kinds = [...pack.kinds.values()].map((k): PieceItem => ({ piece: { kind: "building", id: k.id }, key: k.id, title: k.title, icon: lookOf(pack, k.id) ?? "belt" }))
+    const kinds = [...pack.kinds.values()].map((k): PieceItem => ({ piece: { kind: "building", id: k.id }, key: k.id, title: k.title, icon: lookOf(pack, k.id) ?? "erase" }))
     return [
       { piece: { kind: "floor" }, key: "#floor", title: "Erase", icon: "erase" },
       ...(layer === "map" ? [{ piece: { kind: "wall" }, key: "#wall", title: "Wall", icon: "wall" } as const] : []),
@@ -71,24 +71,23 @@ export function usePaintBoard(editor: EditorController, pack: Pack): PaintBoard 
 
   const paint = useCallback(
     (at: Point, cell: (current: Cell) => Cell | null, quiet: boolean): boolean => {
-      let refused = false
-      let painted: Cell | null = null
+      // Written inside the update, which runs synchronously.
+      const seen = { refused: false, erased: false }
       const changed = update((draft) => {
         const current = layerOf(draft, layer)
         if (!current) return draft
         if (!free(draft, at)) {
-          refused = true
+          seen.refused = true
           return draft
         }
         const grid = gridOf(current)
         const next = cell(cellAt(grid, at))
-        painted = next
+        seen.erased = next?.kind === "floor"
         return next === null || sameCell(next, cellAt(grid, at)) ? draft : withGrid(draft, layer, setCell(grid, at, next))
       })
       dirty.current = true
-      const kind = (painted as Cell | null)?.kind
-      if (changed) fx.add(kind === "floor" ? "removed" : "placed", at, "", performance.now())
-      else if (refused && !quiet) {
+      if (changed) fx.add(seen.erased ? "removed" : "placed", at, "", performance.now())
+      else if (seen.refused && !quiet) {
         fx.add("rejected", at, "", performance.now())
         setToast({ text: taken, id: Date.now() })
       }
@@ -101,18 +100,17 @@ export function usePaintBoard(editor: EditorController, pack: Pack): PaintBoard 
     p.kind === "building" ? { kind: "building", id: p.id, facing: f, locked: true } : p.kind === "belt" ? { kind: "belt", facing: f } : { kind: p.kind }
 
   const rotate = useCallback((by: 1 | -1) => setFacing((f) => turn(f, by)), [])
-  const pick = useCallback((key: string) => setPicked(key), [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target instanceof HTMLElement ? e.target : null
       if (target?.closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return
       if (e.key.toLowerCase() === "r") rotate(e.shiftKey ? -1 : 1)
-      else if (e.key.toLowerCase() === "x") pick("#floor")
+      else if (e.key.toLowerCase() === "x") setPicked("#floor")
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [rotate, pick])
+  }, [rotate])
 
   if (!preview || !piece) return null
 
@@ -141,7 +139,7 @@ export function usePaintBoard(editor: EditorController, pack: Pack): PaintBoard 
     pieces,
     piece,
     facing,
-    pick,
+    pick: setPicked,
     rotate,
     toast,
   }

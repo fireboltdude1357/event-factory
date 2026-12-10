@@ -34,3 +34,4 @@ Each feature file starts with an H1 title and one paragraph, then four H2 sectio
 - [Building](./building.md) covers placing, dragging, rotating and removing by hand.
 - [Inspector](./inspector.md) covers docs and live facts for buildings, belts, events and palette kinds.
 - [Feel](./feel.md) covers what the map animates, the ending, sound and the idle map.
+- [Editor](./editor.md) covers building a level in the browser, proving it, playing it and exporting it.

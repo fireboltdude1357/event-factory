@@ -4,22 +4,11 @@ import { addCounterexample, decodeDraft, mapSize, removeCounterexample, resizeDr
 import { useEditor, type EditorController } from "../core/editor"
 import { Result } from "effect"
 import { PaintEditor } from "./editor-paint"
-import { TextEditor } from "./editor-text"
 import { PlayLevel } from "./level"
 
 const key = "toy-key font-display font-semibold"
 const small = `${key} bg-panel px-2.5 py-1 text-sm text-ink`
 const field = "w-full rounded-lg border-2 border-ink bg-white/80 px-2 py-1 text-sm text-ink"
-
-type Variant = "paint" | "text"
-const variantKey = "event-factory:editor-variant"
-const readVariant = (): Variant => {
-  try {
-    return localStorage.getItem(variantKey) === "text" ? "text" : "paint"
-  } catch {
-    return "paint"
-  }
-}
 
 /**
  * The level editor. It edits one draft level of the loaded pack, proves it
@@ -30,16 +19,7 @@ const readVariant = (): Variant => {
 export function Editor({ source, pack, from, onExit }: { readonly source: PackSource; readonly pack: Pack; readonly from: string | null; readonly onExit: () => void }) {
   const editor = useEditor(source, from)
   const [playing, setPlaying] = useState(false)
-  const [variant, setVariant] = useState(readVariant)
   const { validation } = editor
-  const chooseVariant = (v: Variant) => {
-    setVariant(v)
-    try {
-      localStorage.setItem(variantKey, v)
-    } catch {
-      // Kept for this page only.
-    }
-  }
 
   if (playing && validation.kind === "valid")
     return <PlayLevel pack={validation.pack} scenario={validation.scenario} exitTo="editor" onExit={() => setPlaying(false)} onOpen={() => setPlaying(false)} />
@@ -55,21 +35,7 @@ export function Editor({ source, pack, from, onExit }: { readonly source: PackSo
           <p className="font-mono text-[0.7rem] font-bold uppercase leading-none tracking-widest text-dim">Level editor</p>
           <h1 className="truncate font-display text-lg font-semibold leading-tight sm:text-xl">{editor.draft.title || editor.draft.id}</h1>
         </div>
-        <div role="radiogroup" aria-label="Editor style" className="toy-plastic ml-auto flex gap-1 bg-ink p-1" style={{ borderRadius: 12 }}>
-          {(["paint", "text"] as const).map((v) => (
-            <button
-              key={v}
-              type="button"
-              role="radio"
-              aria-checked={variant === v}
-              onClick={() => chooseVariant(v)}
-              className={`rounded-lg px-2.5 py-1 font-display text-sm font-semibold ${variant === v ? "bg-[#ffd60a] text-ink" : "text-panel"}`}
-            >
-              {v === "paint" ? "Paint" : "Text"}
-            </button>
-          ))}
-        </div>
-        <div className="flex w-full gap-2 sm:w-auto">
+        <div className="ml-auto flex w-full gap-2 sm:w-auto">
           <button type="button" disabled={validation.kind !== "valid"} onClick={editor.check} className={`${key} flex-1 bg-[#ffbe0b] px-4 py-2 text-base sm:flex-none`}>
             Check
           </button>
@@ -82,7 +48,7 @@ export function Editor({ source, pack, from, onExit }: { readonly source: PackSo
       <div className="flex min-h-0 flex-1 flex-col gap-3 px-2 pb-3 sm:px-3 lg:flex-row">
         <section className="flex min-h-0 min-w-0 flex-col gap-2.5 lg:flex-1" aria-label="Layers">
           <LayerBar editor={editor} />
-          {variant === "paint" ? <PaintEditor editor={editor} pack={pack} /> : <TextEditor editor={editor} />}
+          <PaintEditor editor={editor} pack={pack} />
         </section>
         <SidePanel editor={editor} pack={pack} />
       </div>
@@ -502,7 +468,9 @@ function ExportPage({ editor }: { readonly editor: EditorController }) {
   const [copied, setCopied] = useState<"copied" | "failed" | null>(null)
   return (
     <>
-      <p className="text-sm text-dim">Paste this into the pack file's `scenarios: [...]`, then run `pnpm pack:check` on the pack.</p>
+      <p className="text-sm text-dim">
+        Paste this into the pack file's <code className="font-mono text-xs">scenarios: [...]</code>, then run <code className="font-mono text-xs">pnpm pack:check</code> on the pack.
+      </p>
       <div className="flex items-center gap-2">
         <button
           type="button"

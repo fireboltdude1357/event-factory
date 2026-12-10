@@ -1,7 +1,7 @@
 // Drives the running game through its real UI and writes screenshots,
 // recordings and results.json to --out. Exit 1 when any step fails.
 //
-//   node .agents/skills/verify/scripts/drive.mjs --url http://localhost:5391 --out .verify/runs/<id>/artifacts [--flow all|levels|build|retry|inspect|idle|phone|editor] [--variant paint|text]
+//   node .agents/skills/verify/scripts/drive.mjs --url http://localhost:5391 --out .verify/runs/<id>/artifacts [--flow all|levels|build|retry|inspect|idle|phone|editor]
 //
 // browser.mjs says which browser it drives. Run it from the repo root: the
 // editor flow runs `pnpm pack:check` on the level it exports.
@@ -16,7 +16,6 @@ const { values: args } = parseArgs({
     url: { type: "string" },
     out: { type: "string" },
     flow: { type: "string", default: "all" },
-    variant: { type: "string", default: "paint" },
   },
 })
 if (!args.url || !args.out) throw new Error("--url and --out are required")
@@ -330,8 +329,8 @@ async function editorFlow() {
 
     await openLevel(page, 3)
     await press(button(page, "Edit a copy"))
-    await page.getByRole("radiogroup", { name: "Editor style" }).waitFor()
-    await press(page.getByRole("radio", { name: args.variant === "text" ? "Text" : "Paint" }))
+    await page.getByRole("tablist", { name: "Layer" }).waitFor()
+    await page.locator("canvas[data-cell]").waitFor()
     await page.waitForTimeout(400)
     await shot(`editor-${tag}-open`)
     const opened = page.url().endsWith("#/edit/when-payments-fail")
@@ -339,33 +338,40 @@ async function editorFlow() {
 
     // The map: the ledger moves from (10, 1) to (10, 2).
     await press(page.getByRole("tab", { name: "Map" }))
-    if (args.variant === "text") {
-      await act(() => page.getByLabel("Rows").fill(["............", ".S..........", "..........L.", "............"].join("\n")))
-    } else {
-      await pickPiece("Erase")
-      await paintCell(10, 1)
-      await pickPiece("General ledger")
-      await face("east")
-      await paintCell(10, 2)
-    }
+    await pickPiece("Erase")
+    await paintCell(10, 1)
+    await pickPiece("General ledger")
+    await face("east")
+    await paintCell(10, 2)
     await shot(`editor-${tag}-map`)
 
     // The solution: the line turns down at column 9 and runs into the ledger.
     await press(page.getByRole("tab", { name: "Solution" }))
-    if (args.variant === "text") {
-      await act(() => page.getByLabel("Rows").fill(["............", "..>>>P>>>v..", ".....v...>..", ".....D......"].join("\n")))
-    } else {
-      await pickPiece("Kafka partition")
-      await face("south")
-      await paintCell(9, 1)
-      await face("east")
-      await paintCell(9, 2)
-    }
+    await pickPiece("Kafka partition")
+    await face("south")
+    await paintCell(9, 1)
+    await face("east")
+    await paintCell(9, 2)
     await shot(`editor-${tag}-solution`)
+
+    // An overlay cannot paint over the map, and a broken draft names its issue and cannot be checked.
+    await paintCell(1, 1)
+    const toast = await page.getByRole("status").filter({ hasText: "part of the map" }).count()
+    record(`editor-${tag}-overlay-refuses-map-cell`, toast > 0, toast > 0 ? "painting a belt on the storefront's cell was refused with a toast" : "no toast")
+    await press(page.getByRole("tab", { name: "Level" }))
+    const id = page.getByLabel("Id", { exact: true })
+    await act(() => id.fill("when-payments-fail"))
+    const issues = page.getByRole("region", { name: "Issues" })
+    const issueText = (await issues.innerText().catch(() => "")).replace(/\s+/g, " ")
+    const blocked = await button(page, "Check").isDisabled()
+    await issues.scrollIntoViewIfNeeded().catch(() => {})
+    await shot(`editor-${tag}-issue`)
+    record(`editor-${tag}-issue-at-path`, issueText.includes("id") && issueText.includes("duplicate scenario id") && blocked, `${issueText}; Check disabled: ${blocked}`)
+    await act(() => id.fill("when-payments-fail-copy"))
 
     // A reload keeps the draft.
     await page.reload()
-    await page.getByRole("radiogroup", { name: "Editor style" }).waitFor()
+    await page.getByRole("tablist", { name: "Layer" }).waitFor()
     await page.getByRole("tab", { name: "Export" }).click()
     const kept = await page.getByLabel("Exported level").innerText()
     record(`editor-${tag}-reload-keeps-draft`, kept.includes('"..........L."') && kept.includes('".....v...>.."'), "after a reload the export still has the moved ledger and the new solution row")
@@ -374,6 +380,7 @@ async function editorFlow() {
     const check = page.getByRole("region", { name: "Check" })
     await check.waitFor()
     const checkText = await check.innerText()
+    await check.scrollIntoViewIfNeeded()
     await shot(`editor-${tag}-check`)
     const solutionWins = (await check.locator('[data-proof="Solution"]').innerText()).includes("Won at tick")
     const counterLoses = (await check.locator('[data-proof="Counterexample 1"]').innerText()).includes("Lost at tick")
@@ -392,11 +399,12 @@ async function editorFlow() {
 
     await press(page.getByRole("tab", { name: "Export" }))
     const exported = await page.getByLabel("Exported level").innerText()
+    await page.getByRole("button", { name: "Copy", exact: true }).scrollIntoViewIfNeeded()
     await shot(`editor-${tag}-export`)
     writeFileSync(join(args.out, `editor-${tag}-export.ts.txt`), exported)
     const proof = proveExport(exported, tag)
     record(`editor-${tag}-export-passes-pack-check`, proof.ok, proof.detail)
-    record(`editor-${tag}-steps`, true, `${args.variant}: ${steps} actions`)
+    record(`editor-${tag}-steps`, true, `${steps} user actions from the level screen to the export`)
     await context.close()
   }
 }

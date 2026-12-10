@@ -1,4 +1,4 @@
-import { createSession, type PackSource, type RenderFrame, type Scenario, type Session } from "@event-factory/engine"
+import { createSession, type PackSource, type Scenario, type Session } from "@event-factory/engine"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { loadDraft, previewPack, prove, saveDraft, startDraft, validate, type Draft, type DraftIssue, type LayerId, type Proof, type Validation } from "./draft"
 import { scenarioLiteral } from "./literal"
@@ -19,7 +19,7 @@ export interface EditorController {
   /** The level the draft was copied from, or null for a new one. */
   readonly from: string | null
   readonly draft: Draft
-  /** Bumped by every change that did not come from a text field, so text fields re-read the draft. */
+  /** Bumped by every change that did not come from a text field, so a field holding unparsed text re-reads the draft. */
   readonly revision: number
   /** Applies a change to the latest draft. Returns whether it changed anything. */
   update(change: (draft: Draft) => Draft, fromText?: boolean): boolean
@@ -32,7 +32,7 @@ export interface EditorController {
   check(): void
   readonly exported: string
   /** The layer as the engine draws it, in a session that never plays. */
-  readonly preview: { readonly session: Session; readonly scenario: Scenario; readonly frame: RenderFrame } | null
+  readonly preview: { readonly session: Session; readonly scenario: Scenario } | null
 }
 
 export function useEditor(source: PackSource, from: string | null): EditorController {
@@ -85,7 +85,7 @@ export function useEditor(source: PackSource, from: string | null): EditorContro
     if (!pack || !scenario) return null
     const session = createSession(pack, scenario.id)
     if (shown !== "map") session.loadSolution()
-    return { session, scenario, frame: session.frame() }
+    return { session, scenario }
   }, [source, draft, shown])
 
   return {
