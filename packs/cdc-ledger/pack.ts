@@ -660,9 +660,9 @@ export default definePack({
       id: "tombstones",
       title: "Closed accounts",
       brief:
-        "Accounts are being closed. When a row is deleted, the connector publishes an `AccountDeleted` tombstone. The search indexer only understands `AccountChanged`. Keep the search index current, closed accounts included.",
+        "Accounts are being closed. When a row is deleted, the connector publishes an `AccountDeleted` tombstone. The search indexer only understands `AccountChanged`. Keep the search index current, closed accounts included. A closed account must stay out of search, so its removal has to arrive after its last upsert.",
       debrief:
-        "A tombstone is a change too, just without a row. Routing tombstones to their own handler removed closed accounts from search, and kept the indexer from stopping at the first one.",
+        "A tombstone is a change too, just without a row. Routing tombstones to their own handler removed closed accounts from search, and kept the indexer from stopping at the first one. Both branches still had to keep each account's changes in order, because an upsert that lands after its removal puts the closed account back.",
       seed: 2,
       maxTicks: 400,
       map: [
@@ -678,7 +678,7 @@ export default definePack({
         { deliver: 12, type: "SearchDocUpserted", at: "SearchIndex" },
         { deliver: 4, type: "SearchDocRemoved", at: "SearchIndex" },
       ],
-      constraints: [{ kind: "noLoss" }],
+      constraints: [{ kind: "noLoss" }, { kind: "inOrder", at: "SearchIndex", per: "partitionKey" }],
       hints: [
         { when: { tick: 60 }, text: "If the line stops, click the change waiting at the indexer's door. A tombstone is not an `AccountChanged`." },
       ],
@@ -705,6 +705,20 @@ export default definePack({
             "............",
           ],
           legend: { I: { kind: "SearchIndexer", facing: "east" } },
+        },
+        {
+          why: "The indexer's branch is far longer than the remover's, so a closed account's removal reaches search before its upsert, and the upsert puts the closed account back.",
+          map: [
+            ">>>>>I>>>v..",
+            "^.>>X>>>>v..",
+            "^.Yv.....>..",
+            "^<<<........",
+          ],
+          legend: {
+            Y: { kind: "TombstoneRouter", facing: "east" },
+            X: { kind: "IndexRemover", facing: "east" },
+            I: { kind: "SearchIndexer", facing: "east" },
+          },
         },
       ],
     },
