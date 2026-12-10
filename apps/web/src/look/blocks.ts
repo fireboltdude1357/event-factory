@@ -416,8 +416,8 @@ export function building(ctx: CanvasRenderingContext2D, c: number, link: Buildin
   const d = depthOf(c)
   const lw = Math.max(1, c * 0.025)
   const corner = s * 0.46
-  // When the title takes the top edge, status badges sit above it so it never hides them.
-  const top = -d / 2 - corner - (titleOnTop(link) && c >= titleMinCell ? c * 0.3 : 0)
+  // Status badges sit above whatever takes the top edge, the title or a join's shelf, so neither hides them.
+  const top = b.waiting.length > 0 ? shelfBottom(link, c) - shelfHeight * c - c * 0.17 : -d / 2 - corner - (titleOnTop(link) && c >= titleMinCell ? c * 0.3 : 0)
 
   if (b.locked) {
     for (const sx of [-1, 1]) screw(ctx, sx * s * 0.36, -d / 2 + (b.shape === "router" ? 0 : s * 0.3), c * 0.045, lw)
@@ -461,6 +461,10 @@ function timer(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, l
 }
 
 const shelfShown = 4
+const shelfHeight = 0.4
+
+/** Where a join's shelf bottom sits, from the building's centre: above the title when the title takes the top edge, so neither hides the other. */
+const shelfBottom = (link: BuildingLink, c: number) => (titleOnTop(link) && c >= titleMinCell ? -c * 0.63 : -c * 0.4)
 
 /**
  * A join's waiting halves, oldest first, on a tray whose bottom edge is at
@@ -471,7 +475,7 @@ function shelf(ctx: CanvasRenderingContext2D, cx: number, bottom: number, waitin
   const shown = waiting.slice(0, shelfShown)
   const more = waiting.length > shelfShown
   const w = (shown.length + (more ? 1 : 0)) * step + c * 0.06
-  const h = c * 0.4
+  const h = c * shelfHeight
   const lw = Math.max(1, c * 0.022)
   const left = cx - w / 2
   ctx.fillStyle = shadow
@@ -566,8 +570,7 @@ export function tags(ctx: CanvasRenderingContext2D, link: BuildingLink, c: numbe
   const cy = (b.at.y + 0.5) * c
   const below = titleOnTop(link)
   if (c >= titleMinCell) label(ctx, cx, below ? cy - c * 0.5 : cy + c * 0.47, b.title, Math.max(10, Math.round(c * 0.145)), ink, c * 1.7)
-  // Above the title when the title takes the top edge, so neither hides the other.
-  if (b.waiting.length > 0) shelf(ctx, cx, below && c >= titleMinCell ? cy - c * 0.63 : cy - c * 0.4, b.waiting, c)
+  if (b.waiting.length > 0) shelf(ctx, cx, cy + shelfBottom(link, c), b.waiting, c)
   if (c < 30 || link.outs.filter((o) => o.port !== null).length < 2) return
   for (const out of link.outs) {
     if (out.port === null) continue
