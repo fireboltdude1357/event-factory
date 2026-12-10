@@ -3,6 +3,7 @@ import { useEffect, useRef, type PointerEvent } from "react"
 import type { Fx } from "./fx"
 import { createParcelTracker, facingBetween, linksOf, samePoint, stepsBetween, type Facing, type Links, type MovingParcel, type Point } from "./geometry"
 import { eraser, type LevelController, type Look } from "./level"
+import { spikeText } from "./text"
 
 /** What the active tool would do at the hovered cell. */
 export interface Ghost {
@@ -158,7 +159,7 @@ export function Board({
       if (spikeLabel.current) {
         const spike = spikeAt(scenario.traffic, frame.tick)
         spikeLabel.current.hidden = spike === null
-        if (spike) spikeLabel.current.textContent = `spike ×${spike.factor}`
+        if (spike) spikeLabel.current.textContent = spikeText(spike.factor)
       }
       // Counted so the verify drive can prove an idle map stops painting.
       cv.dataset.paints = String(++paints.current)

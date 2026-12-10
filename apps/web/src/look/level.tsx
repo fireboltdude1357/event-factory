@@ -7,7 +7,7 @@ import { eraser, speeds, type LevelController, type Outcome } from "../core/leve
 import { useEventLog, type LogLine } from "../core/log"
 import { Markdown } from "../core/markdown"
 import { setMuted, useMuted } from "../core/sound"
-import { constraintText, goalParts } from "../core/text"
+import { barText, constraintText, goalParts, ticksText } from "../core/text"
 import { paint, paintIcon } from "./paint"
 
 const key = "toy-key font-display font-semibold"
@@ -575,9 +575,7 @@ function EndlessResult({
       <p className="mt-2 text-sm">
         {outcome.assisted
           ? "That was the reference solution, so the run is not your best. Clear the map and build your own."
-          : passed
-            ? `Past the level's bar of ${ticksText(run.bar)}, so the level counts as complete.`
-            : `${ticksText(run.bar - Math.min(ticks, run.bar))} short of the level's bar of ${run.bar}.`}
+          : barText(level.snapshot.passedAt, ticks, run.bar)}
         {outcome.newBest && <span className="ml-1.5 inline-block -rotate-2 rounded-md border-2 border-ink bg-[#ffd60a] px-1.5 font-display text-xs font-bold uppercase">Best run</span>}
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
@@ -594,8 +592,6 @@ function EndlessResult({
     </div>
   )
 }
-
-const ticksText = (n: number) => `${n} ${n === 1 ? "tick" : "ticks"}`
 
 /** Tick counts as bars on one scale, such as your time against the reference time. */
 function Ticks({ rows }: { readonly rows: readonly { readonly label: string; readonly value: number; readonly color: string }[] }) {
