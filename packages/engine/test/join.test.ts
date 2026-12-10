@@ -194,6 +194,13 @@ describe("windowed joins", () => {
     ]);
   });
 
+  it("shows both halves held for a retry while the failed attempt's output waits to send", () => {
+    const { facts, watch } = machineFacts((state) => state.slots.some((s) => s.phase === "sending" && s.then !== null));
+    const fault = { kinds: ["Matcher"], chance: 1, timing: "afterEffect" } as const;
+    run({ captures: 1, settlements: 1 }, ["S>>M..", "...X.."], { faults: [fault] }, watch);
+    expect(facts).toEqual(["Worker 1: sending: Reconciled p-1", "Worker 1: held for attempt 2: Capture p-1", "Worker 1: joined with: Settlement p-1"]);
+  });
+
   it("pairs a batch of 20 captures followed by 20 settlement lines with one worker", () => {
     const sim = run({ captures: 20, settlements: 20, within: 120, workers: 1 }, oneFeed, { goals: [{ deliver: 20, type: "Reconciled", at: "Ledger" }] });
     const types = tagged(sim.history, "accepted")
