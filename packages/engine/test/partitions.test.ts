@@ -254,3 +254,83 @@ describe("the per-key watermark", () => {
     expect([...sim.metrics.outOfOrder.values()]).toEqual([1]);
   });
 });
+
+describe("per-key order of a produced event", () => {
+  // The source keys `Raw` on its unique id. A machine turns it into `Msg`, keyed on `conv`, before the broker.
+  const restamped = defineCatalog({
+    belt,
+    events: {
+      Raw: { doc: "", fields: { id: "string", conv: ["a", "b", "c", "d"] }, partitionKey: "id" },
+      Msg: { doc: "", fields: { id: "string", conv: ["a", "b", "c", "d"] }, partitionKey: "conv" },
+    },
+    kinds: {
+      Chat: {
+        archetype: "source",
+        title: "Chat",
+        doc: "",
+        whenBlocked: "wait",
+        emits: [{ type: "Raw", every: 1, count: 40, payloads: (["a", "b", "c", "d"] as const).map((conv) => ({ values: { id: { seq: "m-" }, conv } })) }],
+      },
+      Stamp: {
+        archetype: "machine",
+        title: "Stamp",
+        doc: "",
+        outputs: { out: "front" },
+        workers: 1,
+        recipes: [{ consume: "Raw", ticks: 0, emit: [{ port: "out", produce: "Msg", copy: ["id", "conv"] }] }],
+        unmatched: "refuse",
+        failures: { maxAttempts: 1, exhausted: "drop" },
+      },
+      Queue: { archetype: "broker", title: "Queue", doc: "", delivery: "competing", capacity: 6, whenFull: "block" },
+      Log: { archetype: "broker", title: "Log", doc: "", delivery: "partitioned", partitions: 2, capacity: 6, whenFull: "block" },
+      Fast: consumer("Fast", 1),
+      Slow: consumer("Slow", 5),
+      Inbox: { archetype: "sink", title: "Inbox", doc: "", ticksPerEvent: 1, role: { kind: "external", dedupe: "none" } },
+    },
+  });
+  const restampedMap = ["..>F>v", "SMB..v", "..>L>v", ".....K"];
+
+  const runRestamped = (broker: "Queue" | "Log"): Sim => {
+    const pack = load(
+      definePack({
+        id: "restamped",
+        title: "",
+        doc: "",
+        catalog: restamped,
+        scenarios: [
+          {
+            id: "chat",
+            title: "",
+            brief: "",
+            seed: 7,
+            maxTicks: 600,
+            map: restampedMap,
+            legend: {
+              S: { kind: "Chat", facing: "east" },
+              M: { kind: "Stamp", facing: "east" },
+              B: { kind: broker, facing: "east" },
+              F: { kind: "Fast", facing: "east" },
+              L: { kind: "Slow", facing: "east" },
+              K: { kind: "Inbox", facing: "south" },
+            },
+            unlocked: ["belt"],
+            goals: [{ deliver: 40 }],
+            constraints: [{ kind: "inOrder", per: "partitionKey" }],
+            solution: nothing(restampedMap),
+          },
+        ],
+      }),
+    );
+    return finish(createSim(pack, onlyLevel(pack)));
+  };
+
+  it("groups by the key the broker routed on, not the root's", () => {
+    const competing = runRestamped("Queue");
+    expect(tagged(competing.history, "keyOutOfOrder").length).toBeGreaterThan(0);
+    expect(outcome(competing)).toEqual(lostToFirstConstraint);
+
+    const partitioned = runRestamped("Log");
+    expect(tagged(partitioned.history, "keyOutOfOrder")).toEqual([]);
+    expect(outcome(partitioned)).toEqual(won);
+  });
+});

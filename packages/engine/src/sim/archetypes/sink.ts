@@ -9,7 +9,7 @@ export interface SinkState {
   readonly seen: ReadonlySet<IdempotencyKey>;
   /** Highest root seq seen per source entity, for outOfOrder. */
   readonly lastSeq: ReadonlyMap<EntityId, number>;
-  /** Highest root seq seen per source entity and partition key value (`${source}:${JSON of the value}`, or `${source}:` without one), for keyOutOfOrder. */
+  /** Highest root seq seen per source entity and partition key value (`${source}:${JSON of the value}`, or `${source}:` without one), for keyOutOfOrder. The value is the delivered event's own partition key, else its root's. */
   readonly lastKeySeq: ReadonlyMap<string, number>;
   /** The parcel being applied. */
   readonly current: Parcel | null;
@@ -54,9 +54,12 @@ export const sink: Behaviour<SinkKind, SinkState> = {
         if (last !== undefined && seq < last) intents.push({ kind: "outOfOrder", per, parcel, expectedAfter: last, seq });
         return last === undefined || seq > last ? new Map(marks).set(group, seq) : marks;
       };
-      const partitionKey = ctx.pack.events.get(root.type)?.partitionKey ?? null;
+      // The key is the one a partitioned broker routed this event by: its own
+      // type's partition key, or its root's when its type declares none.
+      const keyed = [event, root].find((e) => ctx.pack.events.get(e.type)?.partitionKey != null);
+      const partitionKey = keyed === undefined ? null : (ctx.pack.events.get(keyed.type)?.partitionKey ?? null);
       lastSeq = watch(lastSeq, source, "source");
-      lastKeySeq = watch(lastKeySeq, `${source}:${partitionKey === null ? "" : JSON.stringify(root.payload[partitionKey] ?? null)}`, "partitionKey");
+      lastKeySeq = watch(lastKeySeq, `${source}:${keyed === undefined || partitionKey === null ? "" : JSON.stringify(keyed.payload[partitionKey] ?? null)}`, "partitionKey");
     }
     return { state: { ...done, seen: seen ? state.seen : new Set(state.seen).add(key), lastSeq, lastKeySeq }, intents, stalled: false };
   },
