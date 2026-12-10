@@ -163,7 +163,10 @@ function liveFacts(sim: SimView, entity: EntityId, state: EntityState): Fact[] {
         if (parcel !== undefined) facts.push({ kind: "event", label: `Worker ${i + 1}: ${slot.phase}${attempt}`, event: parcel.event });
         if (slot.phase !== "sending" && slot.partner !== null) facts.push({ kind: "event", label: `Worker ${i + 1}: joined with`, event: slot.partner.event });
       });
-      for (const pair of state.state.paired) facts.push({ kind: "event", label: "Paired, waiting for a worker", event: pair.parcel.event });
+      for (const pair of state.state.paired) {
+        facts.push({ kind: "event", label: "Paired, waiting for a worker", event: pair.parcel.event });
+        facts.push({ kind: "event", label: "Paired with", event: pair.partner.event });
+      }
       for (const half of state.state.window) facts.push({ kind: "event", label: `Waiting until t${half.expiresAt - 1}`, event: half.parcel.event });
       for (const half of state.state.outbox) facts.push({ kind: "event", label: "Expired, waiting to send", event: half.parcel.event });
       break;

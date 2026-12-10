@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createSim, loadPack, type Sim } from "../src/index.js";
 import { defineCatalog, definePack, type ScenarioDecl } from "../src/pack/authoring.js";
 import { inspect } from "../src/inspect.js";
+import type { MachineState } from "../src/sim/archetypes/machine.js";
 import { trace } from "../src/sim/sim.js";
 import { belt, finish, load, nothing, play, tagged } from "./helpers.js";
 
@@ -11,11 +12,12 @@ interface Options {
   readonly settlements?: number;
   readonly within?: number;
   readonly workers?: number;
+  readonly ticks?: number;
   readonly maxAttempts?: number;
   readonly duplicateChance?: number;
 }
 
-const catalog = ({ captures = 5, settlements = 5, within = 20, workers = 1, maxAttempts = 3, duplicateChance = 0 }: Options) =>
+const catalog = ({ captures = 5, settlements = 5, within = 20, workers = 1, ticks = 2, maxAttempts = 3, duplicateChance = 0 }: Options) =>
   defineCatalog({
     belt,
     events: {
@@ -59,7 +61,7 @@ const catalog = ({ captures = 5, settlements = 5, within = 20, workers = 1, maxA
           {
             consume: "Capture",
             join: { type: "Settlement", on: "paymentId", within, expired: { route: "exceptions" } },
-            ticks: 2,
+            ticks,
             emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "amount", "settled"] }],
           },
         ],
@@ -163,6 +165,33 @@ describe("windowed joins", () => {
     };
     run({ settlements: 4, within: 12 }, ["C>>v....", "...>M>L.", "B>>^...."], { goals: [{ deliver: 5, type: "Reconciled", at: "Ledger" }] }, watch);
     expect(facts).toEqual(["Expired, waiting to send: p-5"]);
+  });
+
+  // The machine's facts, once, the first tick `when` holds for its state.
+  const machineFacts = (when: (state: MachineState) => boolean) => {
+    const facts: string[] = [];
+    const watch = (sim: Sim) => {
+      const entity = entityAt(sim, 3, 0);
+      const matcher = entity === undefined ? undefined : sim.entities.get(entity);
+      if (entity === undefined || matcher?.archetype !== "machine" || facts.length > 0 || !when(matcher.state)) return;
+      for (const fact of inspect(sim, { kind: "entity", entity })?.facts ?? []) {
+        if (fact.kind !== "event") continue;
+        const event = sim.log.get(fact.event);
+        facts.push(`${fact.label}: ${event.type} ${event.payload.paymentId}`);
+      }
+    };
+    return { facts, watch };
+  };
+
+  it("shows both halves of each pair waiting for a worker in the inspector", () => {
+    const { facts, watch } = machineFacts((state) => state.paired.length > 1);
+    run({ captures: 3, settlements: 3, ticks: 20 }, oneFeed, { goals: [{ deliver: 3, type: "Reconciled", at: "Ledger" }] }, watch);
+    expect(facts.filter((f) => f.startsWith("Paired"))).toEqual([
+      "Paired, waiting for a worker: Capture p-2",
+      "Paired with: Settlement p-2",
+      "Paired, waiting for a worker: Capture p-3",
+      "Paired with: Settlement p-3",
+    ]);
   });
 
   it("pairs a batch of 20 captures followed by 20 settlement lines with one worker", () => {
