@@ -354,7 +354,8 @@ function resolveVersions(
   for (const [label, declared] of Object.entries(older)) {
     const vp = `${path}.versions.${label}`;
     const version = Number(label);
-    if (!Number.isInteger(version) || version < 1 || version >= current) {
+    // One spelling per number, so "01" cannot overwrite "1".
+    if (String(version) !== label || !Number.isInteger(version) || version < 1 || version >= current) {
       report(vp, `version ${label} must be a whole number from 1 to ${current - 1}, below the current version ${current}`);
       continue;
     }

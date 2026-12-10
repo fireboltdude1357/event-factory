@@ -229,6 +229,13 @@ describe("loading schema versions", () => {
     ]);
   });
 
+  it("rejects a second spelling of a version number", () => {
+    const contact = { version: 2, fields: { id: "string", email: "string" }, versions: { "1": { id: "string", phone: "string" }, "01": { id: "string", fax: "string" } } };
+    expect(issuesOf(withEvent(contact, { values: { id: "a", email: "x" } }))).toEqual([
+      { path: "catalog.events.Contact.versions.01", message: "version 01 must be a whole number from 1 to 1, below the current version 2" },
+    ]);
+  });
+
   it("rejects an old version without the partition key field", () => {
     const contact = { version: 2, fields: { id: "string", accountId: "string" }, versions: { 1: { id: "string" } }, partitionKey: "accountId" };
     expect(issuesOf(withEvent(contact, { values: { id: "a", accountId: "x" } }))).toEqual([
