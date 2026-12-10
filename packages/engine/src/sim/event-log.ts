@@ -127,6 +127,23 @@ export function createEventLog(events: ReadonlyMap<EventTypeId, EventType>): Eve
   };
 }
 
+/**
+ * True when an earlier event has this event's key and is not one of its
+ * ancestors: a retry or a second run of the same operation. An upcaster's
+ * output keeps its input's key, and its input is its parent, so an upcast is
+ * not a duplicate.
+ */
+export function redoesEarlierEvent(log: Pick<EventLog, "get" | "withKey">, record: EventRecord): boolean {
+  const same = log.withKey(record.idempotencyKey);
+  if (same.length < 2) return false;
+  const ancestors = new Set<EventId>();
+  for (let at = record; at.origin.kind === "caused"; ) {
+    at = log.get(at.origin.by);
+    ancestors.add(at.id);
+  }
+  return same.some((id) => id !== record.id && !ancestors.has(id));
+}
+
 function push<K, V>(map: Map<K, V[]>, key: K, value: V): void {
   const list = map.get(key);
   if (list === undefined) map.set(key, [value]);

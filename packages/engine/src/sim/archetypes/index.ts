@@ -12,7 +12,7 @@
 import type { EntityId, EventId, Tick } from "../../ids.js";
 import type { Kind, OutSide, Pack, Predicate, Scenario } from "../../pack/model.js";
 import type { EventDraft, EventLog, EventRecord, Parcel } from "../event-log.js";
-import type { DropReason } from "../telemetry.js";
+import type { DropReason, FailCause } from "../telemetry.js";
 import { broker } from "./broker.js";
 import { machine } from "./machine.js";
 import { sink } from "./sink.js";
@@ -43,7 +43,7 @@ export type Intent =
   | { readonly kind: "deliver"; readonly parcel: Parcel; readonly outcome: "delivered" | "duplicateApplied" | "duplicateIgnored" | "deadLettered" }
   /** `per` names the watermark the arrival fell behind: the source's, or the source's for one partition key value. */
   | { readonly kind: "outOfOrder"; readonly per: "source" | "partitionKey"; readonly parcel: Parcel; readonly expectedAfter: number; readonly seq: number }
-  | { readonly kind: "fail"; readonly parcel: Parcel; readonly attempt: number; readonly timing: "beforeEffect" | "afterEffect" }
+  | { readonly kind: "fail"; readonly parcel: Parcel; readonly attempt: number; readonly cause: FailCause }
   | { readonly kind: "retry"; readonly parcel: Parcel; readonly attempt: number; readonly at: Tick };
 
 export type Accepted<S> =

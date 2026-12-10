@@ -55,7 +55,7 @@ interface OfParcel extends Base {
 export type Telemetry =
   | (OfParcel & { readonly tag: "emitted" | "accepted" | "deadLettered" | "delivered" | "duplicateApplied" | "duplicateIgnored" })
   | (OfParcel & { readonly tag: "produced"; readonly cause: EventId })
-  | (OfParcel & { readonly tag: "failed"; readonly attempt: number; readonly timing: "beforeEffect" | "afterEffect" })
+  | (OfParcel & { readonly tag: "failed"; readonly attempt: number } & FailCause)
   | (OfParcel & { readonly tag: "retrying"; readonly attempt: number; readonly at: Tick })
   | (OfParcel & { readonly tag: "dropped"; readonly reason: DropReason })
   | (OfParcel & { readonly tag: "outOfOrder" | "keyOutOfOrder"; readonly expectedAfter: number; readonly seq: number })
@@ -63,6 +63,16 @@ export type Telemetry =
   | { readonly tag: "objectiveProgress"; readonly tick: Tick; readonly goal: number; readonly count: number; readonly target: number }
   | { readonly tag: "hint"; readonly tick: Tick; readonly hint: number; readonly text: string }
   | { readonly tag: "finished"; readonly tick: Tick; readonly outcome: Outcome };
+
+/**
+ * Why a work attempt failed. A scenario fault may hit before or after the
+ * effect. A schema failure means the consumed event's own version lacks a
+ * field the recipe copies. It can never succeed, so it skips retries, and a
+ * breaker must not count it (D9): bad data should not stop the line.
+ */
+export type FailCause =
+  | { readonly reason: "fault"; readonly timing: "beforeEffect" | "afterEffect" }
+  | { readonly reason: "schema"; readonly timing: "beforeEffect"; readonly field: string };
 
 export type Outcome =
   | { readonly kind: "won" }

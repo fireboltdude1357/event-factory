@@ -1,0 +1,202 @@
+import { Effect, Exit } from "effect";
+import { describe, expect, it } from "vitest";
+import { createSim, loadPack, type EventId, type PackIssue, type Sim } from "../src/index.js";
+import { defineCatalog, definePack } from "../src/pack/authoring.js";
+import { belt, finish, load, nothing, tagged } from "./helpers.js";
+
+// Contact v2 dropped `phone` and added `email`. The CRM still publishes some v1 contacts, each twice.
+const catalog = defineCatalog({
+  belt,
+  events: {
+    Contact: { doc: "", version: 2, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } }, key: ["id"] },
+    Texted: { doc: "", fields: { id: "string", phone: "string" }, key: ["id"] },
+    Mailed: { doc: "", fields: { id: "string", email: "string" }, key: ["id"] },
+  },
+  kinds: {
+    Crm: {
+      archetype: "source",
+      title: "CRM",
+      doc: "",
+      whenBlocked: "wait",
+      emits: [
+        { type: "Contact", every: 4, count: 3, duplicateChance: 1, payloads: [{ version: 1, values: { id: { seq: "old-" }, phone: "555" } }] },
+        { type: "Contact", every: 4, count: 1, payloads: [{ values: { id: { seq: "new-" }, email: "a@b" } }] },
+      ],
+    },
+    OldTexter: {
+      archetype: "machine",
+      title: "Old texter",
+      doc: "",
+      outputs: { out: "front", dlq: "right" },
+      workers: 1,
+      recipes: [{ consume: "Contact", ticks: 1, emit: [{ port: "out", produce: "Texted", copy: ["id", "phone"] }] }],
+      unmatched: "refuse",
+      failures: { maxAttempts: 4, backoff: { fixed: 1 }, exhausted: { route: "dlq" } },
+    },
+    Upcaster: {
+      archetype: "machine",
+      title: "Upcaster",
+      doc: "",
+      outputs: { out: "front" },
+      workers: 1,
+      recipes: [
+        { consume: "Contact", where: { version: 1 }, ticks: 1, emit: [{ port: "out", produce: "Contact", copy: ["id"], set: { email: "unknown" } }] },
+        { consume: "Contact", ticks: 0, emit: [{ forward: "out" }] },
+      ],
+      unmatched: "refuse",
+      failures: { maxAttempts: 1, exhausted: "drop" },
+    },
+    Mailer: {
+      archetype: "machine",
+      title: "Mailer",
+      doc: "",
+      outputs: { out: "front", dlq: "right" },
+      workers: 1,
+      recipes: [{ consume: "Contact", ticks: 1, emit: [{ port: "out", produce: "Mailed", copy: ["id", "email"] }] }],
+      unmatched: "refuse",
+      failures: { maxAttempts: 4, backoff: { fixed: 1 }, exhausted: { route: "dlq" } },
+    },
+    Phones: { archetype: "sink", title: "Phones", doc: "", accepts: ["Texted"], ticksPerEvent: 1, role: { kind: "external", dedupe: "idempotencyKey" } },
+    Mailbox: { archetype: "sink", title: "Mailbox", doc: "", accepts: ["Mailed"], ticksPerEvent: 1, role: { kind: "external", dedupe: "idempotencyKey" } },
+    DLQ: { archetype: "sink", title: "DLQ", doc: "", ticksPerEvent: 1, role: { kind: "deadLetter" } },
+  },
+});
+
+const play = (map: readonly string[]) => {
+  const pack = load(
+    definePack({
+      id: "schema-versions",
+      title: "",
+      doc: "",
+      catalog,
+      scenarios: [
+        {
+          id: "level",
+          title: "",
+          brief: "",
+          seed: 3,
+          maxTicks: 400,
+          map,
+          legend: {
+            S: { kind: "Crm", facing: "east" },
+            O: { kind: "OldTexter", facing: "east" },
+            U: { kind: "Upcaster", facing: "east" },
+            M: { kind: "Mailer", facing: "east" },
+            P: { kind: "Phones", facing: "east" },
+            K: { kind: "Mailbox", facing: "east" },
+            D: { kind: "DLQ", facing: "south" },
+          },
+          unlocked: ["belt"],
+          // A poison fault on every v2 contact, so a test can see that the schema check runs before fault rolls.
+          faults: [{ kinds: ["OldTexter"], event: "Contact", where: { version: 2 }, timing: "afterEffect" }],
+          goals: [{ deliver: 1 }],
+          solution: nothing(map),
+        },
+      ],
+    }),
+  );
+  const scenario = pack.scenarios[0];
+  if (scenario === undefined) throw new Error("no scenario");
+  return finish(createSim(pack, scenario));
+};
+
+const idOf = (sim: Sim, event: EventId) => sim.log.get(event).payload.id;
+
+describe("schema versions", () => {
+  it("fails a v2 event an old consumer cannot read once, with no retry and nothing minted, and dead-letters it", () => {
+    const sim = play(["..........", ".S>>O>>>P.", "....v.....", "....D....."]);
+    const poisoned = tagged(sim.history, "emitted").find((t) => sim.log.get(t.event).payload.id === "new-1");
+    if (poisoned === undefined) throw new Error("new-1 was never published");
+
+    const failures = tagged(sim.history, "failed").filter((t) => t.event === poisoned.event);
+    expect(failures).toEqual([expect.objectContaining({ attempt: 1, reason: "schema", field: "phone", timing: "beforeEffect" })]);
+    expect(tagged(sim.history, "retrying").filter((t) => t.event === poisoned.event)).toEqual([]);
+    expect(sim.log.children(poisoned.event)).toEqual([]);
+    expect(tagged(sim.history, "deadLettered").map((t) => t.event)).toEqual([poisoned.event]);
+    // The v1 contacts still get through.
+    expect(new Set(tagged(sim.history, "delivered").map((t) => idOf(sim, t.event)))).toEqual(new Set(["old-1", "old-2", "old-3"]));
+  });
+
+  it("upcasts v1 to v2 with the new field set, not drawn as a duplicate, and an idempotent sink dedupes the redelivery", () => {
+    const sim = play(["...........", ".S>U>>M>>K.", "......v....", "......D...."]);
+    const upcasts = tagged(sim.history, "produced").filter((t) => sim.log.get(t.event).type === "Contact");
+    expect(upcasts.map((t) => sim.log.get(t.event).payload)).toEqual(
+      ["old-1", "old-1", "old-2", "old-2", "old-3", "old-3"].map((id) => ({ id, email: "unknown" })),
+    );
+    expect(upcasts.every((t) => sim.log.get(t.event).version === 2)).toBe(true);
+    // The first upcast of each contact has only its own parent with that key. The publisher's redelivery upcasts again, and that one is a duplicate.
+    expect(upcasts.map((t) => sim.duplicates.has(t.parcel))).toEqual([false, true, false, true, false, true]);
+
+    expect(tagged(sim.history, "failed")).toEqual([]);
+    const delivered = tagged(sim.history, "delivered").map((t) => idOf(sim, t.event));
+    expect(delivered.toSorted()).toEqual(["new-1", "old-1", "old-2", "old-3"]);
+    expect(sim.metrics.duplicateIgnored).toBe(3);
+  });
+
+  it("without the upcaster, a consumer of v2 dead-letters every v1 contact on its missing field", () => {
+    const sim = play(["...........", ".S>>>>M>>K.", "......v....", "......D...."]);
+    const failures = tagged(sim.history, "failed");
+    expect(failures.every((t) => t.reason === "schema" && t.field === "email" && t.attempt === 1)).toBe(true);
+    expect(failures).toHaveLength(6);
+    expect(sim.metrics.deadLettered).toBe(6);
+  });
+});
+
+const issuesOf = (input: unknown): readonly PackIssue[] => {
+  const exit = Effect.runSyncExit(Effect.flip(loadPack(input)));
+  if (Exit.isFailure(exit)) throw new Error("pack loaded, expected PackInvalid");
+  return exit.value.issues;
+};
+
+describe("loading schema versions", () => {
+  const withEvent = (contact: object, payload: object) => ({
+    id: "p",
+    title: "",
+    doc: "",
+    catalog: {
+      belt,
+      events: { Contact: { doc: "", key: ["id"], ...contact } },
+      kinds: {
+        Crm: { archetype: "source", title: "", doc: "", whenBlocked: "wait", emits: [{ type: "Contact", every: 1, payloads: [payload] }] },
+        K: { archetype: "sink", title: "", doc: "", ticksPerEvent: 1, role: { kind: "external", dedupe: "none" } },
+      },
+    },
+    scenarios: [
+      {
+        id: "l",
+        title: "",
+        brief: "",
+        seed: 1,
+        maxTicks: 10,
+        map: ["S>K"],
+        legend: { S: { kind: "Crm", facing: "east" }, K: { kind: "K", facing: "east" } },
+        unlocked: ["belt"],
+        goals: [{ deliver: 1 }],
+        solution: { map: ["..."], legend: {} },
+      },
+    ],
+  });
+  const v2 = { version: 2, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } } };
+
+  it("rejects a source payload missing a field of the version it is stamped with", () => {
+    expect(issuesOf(withEvent(v2, { version: 1, values: { id: "a", email: "x" } }))).toEqual([
+      { path: "catalog.kinds.Crm.emits[0].payloads[0].values", message: 'missing field "phone" of Contact v1' },
+      { path: "catalog.kinds.Crm.emits[0].payloads[0].values.email", message: 'Contact v1 has no field "email"' },
+    ]);
+  });
+
+  it("rejects a field whose type changes between versions", () => {
+    const contact = { ...v2, versions: { 1: { id: "string", email: "number" } } };
+    expect(issuesOf(withEvent(contact, { values: { id: "a", email: "x" } }))).toEqual([
+      { path: "catalog.events.Contact.versions.1.email", message: '"email" is number here but string in Contact v2; a field keeps one type across versions' },
+    ]);
+  });
+
+  it("rejects an old version without a key field, and a version that is not below the current one", () => {
+    const contact = { ...v2, versions: { 1: { phone: "string" }, 2: { id: "string" } } };
+    expect(issuesOf(withEvent(contact, { values: { id: "a", email: "x" } }))).toEqual([
+      { path: "catalog.events.Contact.versions.1", message: 'missing key field "id"; every version needs the key' },
+      { path: "catalog.events.Contact.versions.2", message: "version 2 must be a whole number from 1 to 1, below the current version 2" },
+    ]);
+  });
+});
