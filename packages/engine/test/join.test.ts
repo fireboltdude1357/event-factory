@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { createSim, loadPack, type Sim } from "../src/index.js";
 import { defineCatalog, definePack, type ScenarioDecl } from "../src/pack/authoring.js";
+import { inspect } from "../src/inspect.js";
 import { trace } from "../src/sim/sim.js";
 import { belt, finish, load, nothing, play, tagged } from "./helpers.js";
 
@@ -149,6 +150,19 @@ describe("windowed joins", () => {
     expect(expired.tick).toBe((arrived?.tick ?? 0) + within + 1);
     expect(parked(sim).map((e) => [e.type, e.payload.paymentId])).toEqual([["Capture", "p-5"]]);
     expect(reconciled(sim)).toHaveLength(4);
+  });
+
+  it("shows an expired half stuck behind an unlinked expired port in the inspector", () => {
+    const facts: string[] = [];
+    const watch = (sim: Sim) => {
+      const entity = entityAt(sim, 4, 1);
+      const matcher = entity === undefined ? undefined : sim.entities.get(entity);
+      if (entity === undefined || matcher?.archetype !== "machine" || matcher.state.outbox.length === 0 || facts.length > 0) return;
+      for (const fact of inspect(sim, { kind: "entity", entity })?.facts ?? [])
+        if (fact.kind === "event") facts.push(`${fact.label}: ${sim.log.get(fact.event).payload.paymentId}`);
+    };
+    run({ settlements: 4, within: 12 }, ["C>>v....", "...>M>L.", "B>>^...."], { goals: [{ deliver: 5, type: "Reconciled", at: "Ledger" }] }, watch);
+    expect(facts).toEqual(["Expired, waiting to send: p-5"]);
   });
 
   it("pairs a batch of 20 captures followed by 20 settlement lines with one worker", () => {
