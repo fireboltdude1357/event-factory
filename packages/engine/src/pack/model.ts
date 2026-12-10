@@ -128,7 +128,11 @@ export interface MachineKind extends KindBase {
 /**
  * Opens after `opensAfter` fault failures in a row, refuses work for
  * `cooldown` ticks, then lets one probe through. `opensAfter < maxAttempts`,
- * so the event whose failure opened it still has an attempt left to probe with.
+ * so an event whose attempts fail in a row opens it with attempts to spare.
+ * The count is the machine's, not the event's: with several workers another
+ * event's success can reset it between one event's failures, so the failure
+ * that opens the breaker can be its event's last. Then another held retry, or
+ * the next event a recipe takes, is the probe.
  */
 export interface Breaker {
   readonly opensAfter: number;

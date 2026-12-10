@@ -308,11 +308,11 @@ describe("loading breakers and outages", () => {
     ],
   });
 
-  it("rejects a breaker that opens on its event's last attempt", () => {
+  it("rejects a breaker that a run of one event's failures cannot open before its last attempt", () => {
     expect(issuesOf(decl({ opensAfter: 4, cooldown: 10 }, { from: 0, until: 10 }))).toEqual([
       {
         path: "catalog.kinds.Guarded.failures.breaker.opensAfter",
-        message: "must be below maxAttempts (4): the failure that opens the breaker would use up its event's last attempt and leave nothing to probe with",
+        message: "must be below maxAttempts (4), so an event whose attempts fail in a row opens the breaker before it runs out of attempts",
       },
     ]);
   });
