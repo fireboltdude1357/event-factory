@@ -254,4 +254,25 @@ describe("loadPack", () => {
     });
     expect(issues.some((i) => i.path.startsWith("catalog.kinds.Src.emits[0].payloads[0].values.n"))).toBe(true);
   });
+
+  it("reports partition settings at their paths", () => {
+    const issues = issuesOf({
+      ...broken,
+      catalog: {
+        ...broken.catalog,
+        events: { ...broken.catalog.events, A: { ...broken.catalog.events.A, partitionKey: "accountId" } },
+        kinds: {
+          ...broken.catalog.kinds,
+          P: { archetype: "broker", title: "", doc: "", delivery: "partitioned", capacity: 4, whenFull: "block" },
+          P0: { archetype: "broker", title: "", doc: "", delivery: "partitioned", partitions: 0, capacity: 4, whenFull: "block" },
+          Q: { archetype: "broker", title: "", doc: "", delivery: "competing", partitions: 2, capacity: 4, whenFull: "block" },
+        },
+      },
+    });
+    const at = (path: string) => issues.filter((i) => i.path === path).map((i) => i.message);
+    expect(at("catalog.events.A.partitionKey")).toEqual(['A has no field "accountId"']);
+    expect(at("catalog.kinds.P.partitions")).toEqual(['delivery "partitioned" needs partitions']);
+    expect(at("catalog.kinds.P0.partitions")).toEqual(["must be an integer >= 1, got 0"]);
+    expect(at("catalog.kinds.Q.partitions")).toEqual(['only delivery "partitioned" has partitions']);
+  });
 });

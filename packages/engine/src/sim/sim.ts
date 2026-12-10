@@ -185,7 +185,7 @@ export function createSim(pack: Pack, scenarioRef: ScenarioId | Scenario): Sim {
         pending.push({ ...of(intent.parcel), tag: intent.outcome });
         return;
       case "outOfOrder":
-        pending.push({ ...of(intent.parcel), tag: "outOfOrder", expectedAfter: intent.expectedAfter, seq: intent.seq });
+        pending.push({ ...of(intent.parcel), tag: intent.per === "source" ? "outOfOrder" : "keyOutOfOrder", expectedAfter: intent.expectedAfter, seq: intent.seq });
         return;
       case "fail":
         pending.push({ ...of(intent.parcel), tag: "failed", attempt: intent.attempt, timing: intent.timing });
@@ -431,7 +431,7 @@ export function describeTelemetry(sim: SimView, t: Telemetry): string {
             ? ` attempt ${t.attempt} at t=${t.at}`
             : t.tag === "dropped"
               ? ` ${t.reason}`
-              : t.tag === "outOfOrder"
+              : t.tag === "outOfOrder" || t.tag === "keyOutOfOrder"
                 ? ` seq ${t.seq} after ${t.expectedAfter}`
                 : "";
       return `${head} ${where} ${what}${detail}`;

@@ -15,6 +15,7 @@ const labels: Partial<Record<FxKind, { readonly text: string; readonly color: st
   duplicateApplied: { text: "applied twice!", color: bad },
   duplicateIgnored: { text: "dupe skipped", color: "#4aa3ff" },
   outOfOrder: { text: "out of order", color: warn },
+  keyOutOfOrder: { text: "key out of order", color: warn },
 }
 
 export function effects(ctx: CanvasRenderingContext2D, fx: readonly Fx[], c: number) {
@@ -98,6 +99,7 @@ export function effects(ctx: CanvasRenderingContext2D, fx: readonly Fx[], c: num
         break
       }
       case "outOfOrder":
+      case "keyOutOfOrder":
         ctx.globalAlpha = Math.min(1, fade * 2)
         swap(ctx, cx, cy - c * 0.05, c, f.t)
         ctx.globalAlpha = 1

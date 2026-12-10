@@ -123,6 +123,21 @@ defineCatalog({
   kinds: {},
 });
 
+// A partition key naming a field the event does not have.
+defineCatalog({
+  belt: base.belt,
+  // @ts-expect-error B has no field conversationId
+  events: { B: { doc: "", fields: { id: "string" }, partitionKey: "conversationId" } },
+  kinds: {},
+});
+
+// A partitioned broker declares its partitions, and only it does.
+defineCatalog({ ...base, kinds: { P: { archetype: "broker", title: "", doc: "", delivery: "partitioned", partitions: 3, capacity: 4, whenFull: "block" } } });
+// @ts-expect-error delivery "partitioned" needs partitions
+defineCatalog({ ...base, kinds: { P: { archetype: "broker", title: "", doc: "", delivery: "partitioned", capacity: 4, whenFull: "block" } } });
+// @ts-expect-error only a partitioned broker has partitions
+defineCatalog({ ...base, kinds: { Q: { archetype: "broker", title: "", doc: "", delivery: "competing", partitions: 3, capacity: 4, whenFull: "block" } } });
+
 // Source payload of the wrong type.
 defineCatalog({
   ...base,
@@ -165,6 +180,11 @@ definePack({ id: "p", title: "", doc: "", catalog, scenarios: [{ ...level, goals
 
 // @ts-expect-error inOrder watches an external sink, not a dead-letter sink
 definePack({ id: "p", title: "", doc: "", catalog, scenarios: [{ ...level, constraints: [{ kind: "inOrder", at: "Dlq" }] }] });
+
+definePack({ id: "p", title: "", doc: "", catalog, scenarios: [{ ...level, constraints: [{ kind: "inOrder", at: "Out", per: "partitionKey" }] }] });
+
+// @ts-expect-error inOrder checks per source or per partition key, nothing else
+definePack({ id: "p", title: "", doc: "", catalog, scenarios: [{ ...level, constraints: [{ kind: "inOrder", per: "type" }] }] });
 
 // @ts-expect-error unknown kind in a legend
 definePack({ id: "p", title: "", doc: "", catalog, scenarios: [{ ...level, legend: { S: { kind: "Nope", facing: "east" } } }] });

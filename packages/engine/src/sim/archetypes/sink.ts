@@ -9,6 +9,8 @@ export interface SinkState {
   readonly seen: ReadonlySet<IdempotencyKey>;
   /** Highest root seq seen per source entity, for outOfOrder. */
   readonly lastSeq: ReadonlyMap<EntityId, number>;
+  /** Highest root seq seen per source entity and partition key value (`${source}:${JSON of the value}`, or `${source}:` without one), for keyOutOfOrder. */
+  readonly lastKeySeq: ReadonlyMap<string, number>;
   /** The parcel being applied. */
   readonly current: Parcel | null;
   /** deadLetter sinks keep what they took so the inspector can list it. */
@@ -16,7 +18,7 @@ export interface SinkState {
 }
 
 export const sink: Behaviour<SinkKind, SinkState> = {
-  init: () => ({ busyUntil: Tick(0), seen: new Set(), lastSeq: new Map(), current: null, kept: [] }),
+  init: () => ({ busyUntil: Tick(0), seen: new Set(), lastSeq: new Map(), lastKeySeq: new Map(), current: null, kept: [] }),
 
   // Refusing a wrong type blocks the belt. Sinks never drop.
   accept: (kind, state, parcel, event, ctx) =>
@@ -36,17 +38,27 @@ export const sink: Behaviour<SinkKind, SinkState> = {
     const key = event.idempotencyKey;
     const intents: Intent[] = [];
     const seen = state.seen.has(key);
-    intents.push({ kind: "deliver", parcel, outcome: !seen ? "delivered" : kind.role.dedupe === "idempotencyKey" ? "duplicateIgnored" : "duplicateApplied" });
+    const outcome = !seen ? "delivered" : kind.role.dedupe === "idempotencyKey" ? "duplicateIgnored" : "duplicateApplied";
+    intents.push({ kind: "deliver", parcel, outcome });
 
-    // Order is checked per source entity, on the root of the event's chain.
-    let lastSeq = state.lastSeq;
-    const root = ctx.log.get(event.correlation).origin;
-    if (root.kind === "root") {
-      const last = state.lastSeq.get(root.source);
-      if (last !== undefined && root.seq < last) intents.push({ kind: "outOfOrder", parcel, expectedAfter: last, seq: root.seq });
-      if (last === undefined || root.seq > last) lastSeq = new Map(state.lastSeq).set(root.source, root.seq);
+    // Order is checked on the root of the event's chain, against two
+    // watermarks: one per source entity, and one per source entity and
+    // partition key value. An ignored duplicate applies nothing, so neither
+    // reads it.
+    let { lastSeq, lastKeySeq } = state;
+    const root = ctx.log.get(event.correlation);
+    if (outcome !== "duplicateIgnored" && root.origin.kind === "root") {
+      const { source, seq } = root.origin;
+      const watch = <K>(marks: ReadonlyMap<K, number>, group: K, per: "source" | "partitionKey"): ReadonlyMap<K, number> => {
+        const last = marks.get(group);
+        if (last !== undefined && seq < last) intents.push({ kind: "outOfOrder", per, parcel, expectedAfter: last, seq });
+        return last === undefined || seq > last ? new Map(marks).set(group, seq) : marks;
+      };
+      const partitionKey = ctx.pack.events.get(root.type)?.partitionKey ?? null;
+      lastSeq = watch(lastSeq, source, "source");
+      lastKeySeq = watch(lastKeySeq, `${source}:${partitionKey === null ? "" : JSON.stringify(root.payload[partitionKey] ?? null)}`, "partitionKey");
     }
-    return { state: { ...done, seen: seen ? state.seen : new Set(state.seen).add(key), lastSeq }, intents, stalled: false };
+    return { state: { ...done, seen: seen ? state.seen : new Set(state.seen).add(key), lastSeq, lastKeySeq }, intents, stalled: false };
   },
 
   holding: (state) => (state.current === null ? [] : [state.current]),

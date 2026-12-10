@@ -5,10 +5,11 @@
 import type { Result } from "effect";
 import type { EntityId, EventId, EventTypeId, KindId, ScenarioId, Tick } from "./ids.js";
 import { inspect as inspectSim, shapeOf, type BuildingShape, type InspectTarget, type Inspection } from "./inspect.js";
-import { countPlaced, type Facing, type Kind, type Pack, type Placement, type Point } from "./pack/model.js";
+import { countPlaced, type Facing, type Kind, type OutSide, type Pack, type Placement, type Point } from "./pack/model.js";
 import type { GoalProgress, Metrics, Status } from "./sim/objectives.js";
 import { createSim, type Sim } from "./sim/sim.js";
 import type { Telemetry, TelemetryOf, TelemetryTag } from "./sim/telemetry.js";
+import { partitionOwners } from "./sim/archetypes/broker.js";
 import type { EntityState } from "./sim/archetypes/index.js";
 import { cellOf, outSides, pointOf, sideDirection, type Command, type CommandRejected } from "./sim/world.js";
 
@@ -63,6 +64,12 @@ export interface RenderFrame {
     readonly retry: { readonly attempt: number; readonly of: number; readonly wait: number } | null;
     /** A broker's fullest buffer as a share of its capacity, 0 to 1. Null for everything else. */
     readonly fill: number | null;
+    /**
+     * A partitioned broker's partitions in order: the absolute direction of the
+     * consumer that owns each one (null with no consumer linked) and how many
+     * buffered parcels belong to it. Null for everything else.
+     */
+    readonly partitions: readonly { readonly owner: Facing | null; readonly held: number }[] | null;
   }[];
   readonly belts: readonly { readonly entity: EntityId; readonly at: Point; readonly facing: Facing; readonly locked: boolean }[];
   /**
@@ -86,6 +93,7 @@ export interface RenderFrame {
   }[];
   /**
    * Short-lived markers from recent telemetry at the building that recorded it, newest first.
+   * An order violation shows only where one of the level's constraints watches its tag.
    * `id` is unique within a run, so a renderer can start an animation once per marker.
    * `color` is the event's color.
    */
@@ -133,7 +141,7 @@ export interface SessionOptions {
 /** Most ticks one frame may run. A slow frame skips time instead of spiralling. */
 const maxTicksPerFrame = 8;
 const flashTicks = 8;
-const flashTags = ["emitted", "produced", "failed", "retrying", "dropped", "deadLettered", "delivered", "duplicateApplied", "duplicateIgnored", "outOfOrder"] as const satisfies readonly TelemetryTag[];
+const flashTags = ["emitted", "produced", "failed", "retrying", "dropped", "deadLettered", "delivered", "duplicateApplied", "duplicateIgnored", "outOfOrder", "keyOutOfOrder"] as const satisfies readonly TelemetryTag[];
 
 /** Telemetry the map flashes. The canvas maps each one to a color. */
 export type FlashTag = (typeof flashTags)[number];
@@ -164,7 +172,7 @@ function progress(kind: Kind, entity: EntityState | undefined, now: number): Pro
   if (entity === undefined) return none;
   if (kind.archetype === "broker" && entity.archetype === "broker") {
     const s = entity.state;
-    const fullest = s.delivery === "competing" ? s.buffer.length : Math.max(0, ...[...s.buffers.values()].map((b) => b.length));
+    const fullest = s.delivery === "fanout" ? Math.max(0, ...[...s.buffers.values()].map((b) => b.length)) : s.buffer.length;
     return { ...none, fill: share(fullest / kind.capacity) };
   }
   if (kind.archetype === "sink" && entity.archetype === "sink") {
@@ -188,6 +196,13 @@ function progress(kind: Kind, entity: EntityState | undefined, now: number): Pro
   return none;
 }
 
+function partitionLanes(entity: EntityState | undefined, linked: readonly OutSide[], facing: Facing): RenderFrame["buildings"][number]["partitions"] {
+  if (entity?.archetype !== "broker" || entity.state.delivery !== "partitioned") return null;
+  const held = new Array<number>(entity.state.partitions).fill(0);
+  for (const b of entity.state.buffer) held[b.partition] = (held[b.partition] ?? 0) + 1;
+  return partitionOwners(entity.state.partitions, linked).map((side, p) => ({ owner: side === null ? null : sideDirection(facing, side), held: held[p] ?? 0 }));
+}
+
 function isTag<T extends TelemetryTag>(t: Telemetry, tag: T): t is TelemetryOf<T> {
   return t.tag === tag;
 }
@@ -198,6 +213,10 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
   const ticksPerSecond = options.ticksPerSecond ?? 10;
   const typeOrder = new Map([...pack.events.keys()].map((id, i) => [id, i]));
   const frames = options.frames ?? animationFrames;
+  // Cross-key interleaving is harmless in a partitioned level, so an order tag flashes only where a constraint watches it.
+  const watches = (tag: FlashTag, kind: KindId): boolean =>
+    (tag !== "outOfOrder" && tag !== "keyOutOfOrder") ||
+    scenario.constraints.some((c) => c.kind === "inOrder" && c.per === (tag === "outOfOrder" ? "source" : "partitionKey") && (c.at === "anyExternal" || c.at === kind));
 
   let sim: Sim = createSim(pack, scenario);
   let clock: SessionSnapshot["clock"] = "paused";
@@ -382,6 +401,7 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
             port: kind.archetype === "machine" ? (kind.ports.find((p) => p.side === side)?.id ?? null) : null,
           })),
           ...progress(kind, entity, sim.tick + fraction),
+          partitions: partitionLanes(entity, sim.layout.topology.linkedSides.get(placed.entity) ?? [], placed.facing),
         });
       }
 
@@ -416,7 +436,7 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
         if (t === undefined || sim.tick - t.tick >= flashTicks) break;
         if (!isFlash(t)) continue;
         const placed = sim.layout.placements.get(t.entity);
-        if (placed !== undefined)
+        if (placed !== undefined && (placed.build.kind === "belt" || watches(t.tag, placed.build.id)))
           flashes.push({ id: i, at: placed.at, tag: t.tag, age: sim.tick - t.tick, color: pack.events.get(sim.log.get(t.event).type)?.color ?? "#888888" });
       }
 

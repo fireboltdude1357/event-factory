@@ -22,6 +22,7 @@ export const hintTags = [
   "duplicateApplied", //external sink without dedupe applied a key it had seen
   "duplicateIgnored", //external sink with dedupe skipped a key it had seen
   "outOfOrder", //      a sink saw a root seq lower than one it already saw from that source
+  "keyOutOfOrder", //   a sink saw a root seq lower than one it already saw from that source with the same partition key value
   "stalled", //         an entity could not hand off; once per stall episode
   "unstalled",
 ] as const;
@@ -57,7 +58,7 @@ export type Telemetry =
   | (OfParcel & { readonly tag: "failed"; readonly attempt: number; readonly timing: "beforeEffect" | "afterEffect" })
   | (OfParcel & { readonly tag: "retrying"; readonly attempt: number; readonly at: Tick })
   | (OfParcel & { readonly tag: "dropped"; readonly reason: DropReason })
-  | (OfParcel & { readonly tag: "outOfOrder"; readonly expectedAfter: number; readonly seq: number })
+  | (OfParcel & { readonly tag: "outOfOrder" | "keyOutOfOrder"; readonly expectedAfter: number; readonly seq: number })
   | (Base & { readonly tag: "stalled" | "unstalled" })
   | { readonly tag: "objectiveProgress"; readonly tick: Tick; readonly goal: number; readonly count: number; readonly target: number }
   | { readonly tag: "hint"; readonly tick: Tick; readonly hint: number; readonly text: string }

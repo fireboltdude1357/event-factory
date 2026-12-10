@@ -109,7 +109,8 @@ const SourceSchema = Schema.Struct({
 const BrokerSchema = Schema.Struct({
   ...kindBase,
   archetype: Schema.Literal("broker"),
-  delivery: Schema.Literals(["competing", "fanout"]),
+  delivery: Schema.Literals(["competing", "fanout", "partitioned"]),
+  partitions: Schema.optionalKey(Schema.Number),
   capacity: Schema.Number,
   whenFull: Schema.Literals(["block", "drop"]),
 });
@@ -191,7 +192,7 @@ const ScenarioSchema = Schema.Struct({
         Schema.Struct({ kind: Schema.Literal("noDuplicateEffects") }),
         Schema.Struct({ kind: Schema.Literal("maxDeadLettered"), n: Schema.Number }),
         Schema.Struct({ kind: Schema.Literal("maxLatency"), ticks: Schema.Number, type: Schema.optionalKey(Schema.String) }),
-        Schema.Struct({ kind: Schema.Literal("inOrder"), at: Schema.optionalKey(Schema.String) }),
+        Schema.Struct({ kind: Schema.Literal("inOrder"), at: Schema.optionalKey(Schema.String), per: Schema.optionalKey(Schema.Literals(["source", "partitionKey"])) }),
       ]),
     ),
   ),
@@ -225,6 +226,7 @@ export const PackDeclSchema = Schema.Struct({
         doc: Schema.String,
         fields: Schema.Record(Schema.String, FieldTypeSchema),
         key: Schema.optionalKey(Schema.Array(Schema.String)),
+        partitionKey: Schema.optionalKey(Schema.String),
         version: Schema.optionalKey(Schema.Number),
         color: Schema.optionalKey(Schema.TemplateLiteral(["#", Schema.String])),
       }),
@@ -316,10 +318,11 @@ function resolveEvents(decl: PackSource, report: Report): ReadonlyMap<EventTypeI
     (e.key ?? []).forEach((field, k) => {
       if (!fields.has(field)) report(`${path}.key[${k}]`, `${name} has no field "${field}"`);
     });
+    if (e.partitionKey !== undefined && !fields.has(e.partitionKey)) report(`${path}.partitionKey`, `${name} has no field "${e.partitionKey}"`);
     if (e.version !== undefined) integer(report, `${path}.version`, e.version, 1);
     checkColor(report, `${path}.color`, e.color);
     const id = EventTypeId(name);
-    events.set(id, { id, doc: e.doc, version: e.version ?? 1, fields, key: e.key ?? [], color: e.color ?? palette[i % palette.length] ?? "#888888" });
+    events.set(id, { id, doc: e.doc, version: e.version ?? 1, fields, key: e.key ?? [], partitionKey: e.partitionKey ?? null, color: e.color ?? palette[i % palette.length] ?? "#888888" });
   });
   return events;
 }
@@ -405,10 +408,19 @@ function resolveKinds(decl: PackSource, events: ReadonlyMap<EventTypeId, EventTy
         kinds.set(base.id, { ...base, archetype: "source", emits, whenBlocked: k.whenBlocked });
         break;
       }
-      case "broker":
+      case "broker": {
         integer(report, `${path}.capacity`, k.capacity, 1);
-        kinds.set(base.id, { ...base, archetype: "broker", delivery: k.delivery, capacity: k.capacity, whenFull: k.whenFull });
+        const common = { ...base, archetype: "broker", capacity: k.capacity, whenFull: k.whenFull } as const;
+        if (k.delivery === "partitioned") {
+          if (k.partitions === undefined) report(`${path}.partitions`, `delivery "partitioned" needs partitions`);
+          else integer(report, `${path}.partitions`, k.partitions, 1);
+          kinds.set(base.id, { ...common, delivery: "partitioned", partitions: k.partitions ?? 1 });
+        } else {
+          if (k.partitions !== undefined) report(`${path}.partitions`, `only delivery "partitioned" has partitions`);
+          kinds.set(base.id, { ...common, delivery: k.delivery });
+        }
         break;
+      }
       case "machine":
         kinds.set(base.id, resolveMachine(base, k, path, events, report));
         break;
@@ -650,7 +662,7 @@ function resolveScenario(
         integer(report, `${cp}.ticks`, c.ticks, 1);
         return { kind: c.kind, ticks: c.ticks, type: eventOrAny(`${cp}.type`, c.type) };
       case "inOrder":
-        return { kind: c.kind, at: externalSinkAt(`${cp}.at`, c.at) };
+        return { kind: c.kind, at: externalSinkAt(`${cp}.at`, c.at), per: c.per ?? "source" };
     }
   });
 

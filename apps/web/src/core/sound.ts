@@ -36,6 +36,7 @@ const cues: Record<Cue, readonly Note[] | null> = {
     [660, 0.08, 0.05, 0.03, "sine"],
   ],
   outOfOrder: [[277, 0, 0.12, 0.05, "square"]],
+  keyOutOfOrder: [[277, 0, 0.12, 0.05, "square"]],
   placed: [
     [180, 0, 0.04, 0.09, "square"],
     [360, 0.02, 0.05, 0.05, "triangle"],
