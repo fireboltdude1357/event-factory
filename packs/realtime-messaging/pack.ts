@@ -88,7 +88,7 @@ const catalog = defineCatalog({
 
     TypingGateway: {
       archetype: "source",
-      title: "Gateway (with typing)",
+      title: "Gateway (typing)",
       doc: "The three chats, plus a `TypingStarted` every time someone starts typing, which is far more often than anyone sends. If the next service is busy, it waits.",
       glyph: "G",
       emits: [
@@ -100,7 +100,7 @@ const catalog = defineCatalog({
 
     PresenceGateway: {
       archetype: "source",
-      title: "Gateway (online and offline)",
+      title: "Gateway (presence)",
       doc: "Publishes `MessageSent` for one chat. The recipient opens and closes the app, so `presence` is sometimes `offline`. If the next service is busy, it waits.",
       glyph: "G",
       emits: [
@@ -117,10 +117,10 @@ const catalog = defineCatalog({
       whenBlocked: "wait",
     },
 
-    DeliveryQueue: {
+    WorkQueue: {
       archetype: "broker",
       delivery: "competing",
-      title: "delivery queue",
+      title: "work queue",
       doc: "A work queue. Each event goes to whichever linked worker is free next. Fast, but it does not care which chat an event belongs to.",
       glyph: "Q",
       capacity: 8,
@@ -131,7 +131,7 @@ const catalog = defineCatalog({
       archetype: "broker",
       delivery: "partitioned",
       partitions: 2,
-      title: "message log (2 partitions)",
+      title: "2-partition log",
       doc: "A log split into 2 partitions by `conversationId`. Every event of one chat lands in the same partition, and each partition goes to one linked worker, in order. A worker with no partition sits idle.",
       glyph: "L",
       capacity: 8,
@@ -142,7 +142,7 @@ const catalog = defineCatalog({
       archetype: "broker",
       delivery: "partitioned",
       partitions: 3,
-      title: "message log (3 partitions)",
+      title: "3-partition log",
       doc: "A log split into 3 partitions by `conversationId`. Every event of one chat lands in the same partition, and each partition goes to one linked worker, in order.",
       glyph: "L",
       capacity: 8,
@@ -281,7 +281,7 @@ export default definePack({
         P: { kind: "RecipientPhone", facing: "east" },
         C: { kind: "RecipientLaptop", facing: "east" },
       },
-      unlocked: ["belt", "DeliveryWorker", "DeliveryQueue", "DeviceTopic"],
+      unlocked: ["belt", "DeliveryWorker", "WorkQueue", "DeviceTopic"],
       budget: { DeliveryWorker: 1 },
       goals: [
         { deliver: 10, type: "MessageReady", at: "RecipientPhone" },
@@ -314,7 +314,7 @@ export default definePack({
           ],
           legend: {
             W: { kind: "DeliveryWorker", facing: "east" },
-            Q: { kind: "DeliveryQueue", facing: "east" },
+            Q: { kind: "WorkQueue", facing: "east" },
           },
         },
       ],
@@ -326,7 +326,7 @@ export default definePack({
       brief:
         "Two chats are busy now, too busy for one delivery worker, and the gateway cannot hold a message for long. Run two workers in parallel. Photos take longer than texts, so watch the order: within a chat, messages must show in the order they were sent. Messages from different chats may interleave.",
       debrief:
-        "The log sends every message of one chat to the same worker, in order, so a slow photo holds back only the messages behind it in its own chat. A queue hands the next message to whichever worker is free, and a quick text overtook a slow photo.",
+        "The log sends every message of one chat to the same worker, in order, so a slow photo holds back only the messages behind it in its own chat. A queue hands the next message to whichever worker is free, so a quick text can overtake a slow photo.",
       seed: 2,
       maxTicks: 600,
       map: [
@@ -337,7 +337,7 @@ export default definePack({
         ".............",
       ],
       legend: { G: { kind: "GroupGateway", facing: "east" }, P: { kind: "RecipientPhone", facing: "east" } },
-      unlocked: ["belt", "DeliveryWorker", "DeliveryQueue", "MessageLog2"],
+      unlocked: ["belt", "DeliveryWorker", "WorkQueue", "MessageLog2"],
       budget: { DeliveryWorker: 2 },
       goals: [{ deliver: 24, type: "MessageReady", at: "RecipientPhone" }],
       constraints: [{ kind: "noLoss" }, { kind: "inOrder", at: "RecipientPhone", per: "partitionKey" }],
@@ -369,7 +369,7 @@ export default definePack({
             ".............",
           ],
           legend: {
-            Q: { kind: "DeliveryQueue", facing: "east" },
+            Q: { kind: "WorkQueue", facing: "east" },
             W: { kind: "DeliveryWorker", facing: "east" },
           },
         },
@@ -393,7 +393,7 @@ export default definePack({
       brief:
         "Evening rush: three chats, and messages come in faster than two workers can handle. You can run a third. Keep each chat in order, and get every message to the phone within 50 ticks of being sent.",
       debrief:
-        "A partition goes to one worker. With two partitions and three workers, the third had nothing to do. More workers only help when the log has at least as many partitions.",
+        "Each partition goes to one worker. On a 2-partition log a third worker has nothing to do, so more workers only help when the log has at least as many partitions.",
       seed: 3,
       maxTicks: 600,
       map: [
@@ -404,7 +404,7 @@ export default definePack({
         ".............",
       ],
       legend: { G: { kind: "EveningGateway", facing: "east" }, P: { kind: "RecipientPhone", facing: "east" } },
-      unlocked: ["belt", "DeliveryWorker", "DeliveryQueue", "MessageLog2", "MessageLog3"],
+      unlocked: ["belt", "DeliveryWorker", "WorkQueue", "MessageLog2", "MessageLog3"],
       budget: { DeliveryWorker: 3 },
       goals: [{ deliver: 48, type: "MessageReady", at: "RecipientPhone" }],
       constraints: [{ kind: "noLoss" }, { kind: "inOrder", at: "RecipientPhone", per: "partitionKey" }, { kind: "maxLatency", ticks: 50, type: "MessageReady" }],
@@ -447,7 +447,7 @@ export default definePack({
             "...>>W>>>>^..",
           ],
           legend: {
-            Q: { kind: "DeliveryQueue", facing: "east" },
+            Q: { kind: "WorkQueue", facing: "east" },
             W: { kind: "DeliveryWorker", facing: "east" },
           },
         },
@@ -478,11 +478,11 @@ export default definePack({
       hints: [{ when: { tick: 60 }, text: "Click a worker. How much of its time goes to typing indicators?" }],
       solution: {
         map: [
-          "....>>W>>>v..",
-          "....^.....v..",
-          "..R>L>>W>>>..",
-          "..v.......^..",
-          "..>>>>>>>>^..",
+          ".....>W>>>v..",
+          ".....^....v..",
+          "..>R>L>W>>>..",
+          "...v......^..",
+          "...>>>>>>>^..",
         ],
         legend: {
           R: { kind: "TypeRouter", facing: "east" },
@@ -519,7 +519,7 @@ export default definePack({
       maxTicks: 500,
       map: [
         ".............",
-        ".G.......~P..",
+        ".G......~>P..",
         ".............",
         "..........N..",
       ],
@@ -540,7 +540,7 @@ export default definePack({
       solution: {
         map: [
           ".............",
-          "..>W>R>>>....",
+          "..>W>R>>.....",
           ".....v.......",
           ".....>>>>>...",
         ],
@@ -554,7 +554,7 @@ export default definePack({
           why: "Without a router every message goes down the live connection, and the ones for an offline recipient are lost.",
           map: [
             ".............",
-            "..>W>>>>>....",
+            "..>W>>>>.....",
             ".............",
             ".............",
           ],
@@ -574,7 +574,7 @@ export default definePack({
           why: "A topic copies every message to both paths. The push provider gets them all, and the live connection still loses the offline ones.",
           map: [
             ".............",
-            "..>W>T>>>....",
+            "..>W>T>>.....",
             ".....v.......",
             ".....>>>>>...",
           ],
