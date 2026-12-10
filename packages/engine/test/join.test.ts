@@ -401,6 +401,17 @@ describe("loading a join", () => {
     const old = { Settlement: { doc: "", version: 2, fields: { paymentId: "string", settled: "number" }, versions: { 1: { settled: "number" } } } };
     expect(issues({}, old)).toEqual([`${at}.join.on: Settlement v1 has no field "paymentId"; every version of a joined type needs the join field`]);
   });
+
+  it("checks the joined type's copy when some version of the consumed type lacks the field", () => {
+    const fee = {
+      Capture: { doc: "", version: 2, fields: { paymentId: "string", amount: "number" }, versions: { 1: { paymentId: "string", amount: "number", fee: "number" } } },
+      Settlement: { doc: "", fields: { paymentId: "string", settled: "number", fee: "string" } },
+      Reconciled: { doc: "", fields: { paymentId: "string", settled: "number", fee: "number" } },
+    };
+    expect(issues({ emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "settled", "fee"] }] }, fee)).toEqual([
+      `${at}.emit[0].copy[2]: "fee" is string on Settlement but number on Reconciled`,
+    ]);
+  });
 });
 
 // Capture v2 dropped `fee`, which settlement lines carry from v2 on. A join copies `fee` from whichever half has it.
