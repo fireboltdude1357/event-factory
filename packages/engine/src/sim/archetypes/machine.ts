@@ -241,9 +241,15 @@ function delay(kind: MachineKind, attempt: number): number {
 function missingField(recipe: Recipe, event: EventRecord, joined: EventRecord | null): string | null {
   for (const emit of recipe.emit) {
     if (emit.kind !== "produce") continue;
-    for (const field of emit.copy) if (!Object.hasOwn(event.payload, field) && (joined === null || !Object.hasOwn(joined.payload, field))) return field;
+    for (const field of emit.copy) if (copySource(field, event, joined) === null) return field;
   }
   return null;
+}
+
+/** The payload a copied field comes from: the consumed event's own field first, then the partner's. Own fields only, so `constructor` is never inherited. */
+function copySource(field: string, event: EventRecord, joined: EventRecord | null): EventRecord["payload"] | null {
+  if (Object.hasOwn(event.payload, field)) return event.payload;
+  return joined !== null && Object.hasOwn(joined.payload, field) ? joined.payload : null;
 }
 
 /** The first scenario fault that applies to this attempt. Rolls hash the event's key, never its position. */
@@ -269,7 +275,7 @@ function outputs(kind: MachineKind, recipe: Recipe, input: Parcel, event: EventR
       inputUsed = true;
       return { side: emit.port.side, parcel };
     }
-    const payload = { ...Object.fromEntries(emit.copy.map((f) => [f, event.payload[f] ?? joined?.payload[f] ?? ""])), ...emit.set };
+    const payload = { ...Object.fromEntries(emit.copy.map((f) => [f, copySource(f, event, joined)?.[f] ?? ""])), ...emit.set };
     const version = ctx.pack.events.get(emit.type)?.version ?? 1;
     const origin = { kind: "caused", by: event.id, ...(joined === null ? {} : { joined: joined.id }), machineKind: kind.id, recipe: recipe.index, emit: index } as const;
     const parcel = ctx.mint({ type: emit.type, version, payload, origin });

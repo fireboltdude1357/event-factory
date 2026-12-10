@@ -545,6 +545,78 @@ describe("a join over schema versions", () => {
   });
 });
 
+// The product is the joined type, with the joined line's key and a field only that line has. `constructor` is also an Object.prototype member.
+const enrichCatalog = defineCatalog({
+  belt,
+  events: {
+    Capture: { doc: "", fields: { paymentId: "string" } },
+    Settlement: { doc: "", fields: { paymentId: "string", constructor: "string" }, key: ["paymentId"] },
+  },
+  kinds: {
+    Batch: {
+      archetype: "source",
+      title: "Batch",
+      doc: "",
+      whenBlocked: "wait",
+      emits: [
+        { type: "Capture", every: 1, count: 1, payloads: [{ values: { paymentId: { seq: "a-" } } }] },
+        { type: "Settlement", every: 1, count: 1, payloads: [{ values: { paymentId: { seq: "a-" }, constructor: "bank" } }] },
+      ],
+    },
+    Matcher: {
+      archetype: "machine",
+      title: "Matcher",
+      doc: "",
+      outputs: { out: "front", exceptions: "right" },
+      workers: 1,
+      recipes: [
+        {
+          consume: "Capture",
+          join: { type: "Settlement", on: "paymentId", within: 40, expired: { route: "exceptions" } },
+          ticks: 1,
+          emit: [{ port: "out", produce: "Settlement", copy: ["paymentId", "constructor"] }],
+        },
+      ],
+      unmatched: "refuse",
+      failures: { maxAttempts: 1, exhausted: { route: "exceptions" } },
+    },
+    Ledger: { archetype: "sink", title: "Ledger", doc: "", accepts: ["Settlement"], ticksPerEvent: 1, role: { kind: "external", dedupe: "idempotencyKey" } },
+    Exceptions: { archetype: "sink", title: "Exceptions", doc: "", ticksPerEvent: 1, role: { kind: "deadLetter" } },
+  },
+});
+
+describe("a join that produces its partner's type", () => {
+  const sim = play(
+    load(
+      definePack({
+        id: "join-enrich",
+        title: "",
+        doc: "",
+        catalog: enrichCatalog,
+        scenarios: [
+          {
+            id: "enrich",
+            title: "",
+            brief: "",
+            seed: 1,
+            maxTicks: 100,
+            map: oneFeed,
+            legend: { S: { kind: "Batch", facing: "east" }, M: { kind: "Matcher", facing: "east" }, L: { kind: "Ledger", facing: "east" }, X: { kind: "Exceptions", facing: "south" } },
+            unlocked: ["belt"],
+            goals: [{ deliver: 1, type: "Settlement", at: "Ledger" }],
+            solution: nothing(oneFeed),
+          },
+        ],
+      }),
+    ),
+  );
+
+  it("copies a field only the partner owns", () => {
+    expect(reconciled(sim).map((e) => e.payload)).toEqual([{ paymentId: "a-1", constructor: "bank" }]);
+  });
+
+});
+
 // Both halves name paymentId as their partition key, so a partitioned broker sends a capture and its settlement line to the same matcher.
 const coCatalog = (partitionKey: boolean) =>
   defineCatalog({
