@@ -112,6 +112,15 @@ describe("traffic spikes", () => {
     });
   });
 
+  it("keeps growing past one event a tick, so every spike sends more than the last", () => {
+    // Factors 2, 5, 8, 11, 14, 17 on a stream that emits every 8 ticks: from spike 2 on it is due more than once a tick.
+    const ticks = emittedTicks(level({ every: 100, length: 40, factor: 2, growth: 3 }, { maxTicks: 700 }));
+    const perSpike = [0, 1, 2, 3, 4, 5].map((k) => within(ticks, 100 * (k + 1), 100 * (k + 1) + 40));
+    perSpike.slice(1).forEach((n, k) => expect(n).toBeGreaterThan(perSpike[k] ?? Infinity));
+    // More events than the spike has ticks: the extra ones are dropped at the storefront.
+    expect(perSpike[5]).toBeGreaterThan(40 * 1.5);
+  });
+
   it("replays identical telemetry from the same seed and layout", () => {
     const run = () => {
       const { p, s } = loaded(level(spikes));

@@ -235,10 +235,10 @@ export function spikeAt(traffic: Traffic | null, tick: number): { readonly index
   return { index, factor: traffic.factor + index * traffic.growth };
 }
 
-/** Ticks from an emission at `tick` to the stream's next one, for a stream that emits every `every` ticks. */
+/** Ticks, possibly fractional, from an emission at `tick` to the stream's next one, for a stream that emits every `every` ticks. */
 export function emitInterval(traffic: Traffic | null, every: number, tick: number): number {
   const spike = spikeAt(traffic, tick);
-  return spike === null ? every : Math.max(1, Math.round(every / spike.factor));
+  return spike === null ? every : every / spike.factor;
 }
 
 export interface Scenario {

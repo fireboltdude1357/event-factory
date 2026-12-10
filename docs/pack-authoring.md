@@ -275,7 +275,7 @@ A violated constraint loses the level at once. The level is won when every goal 
 
 ### Traffic spikes and endless runs
 
-`traffic: { every, length, factor, growth }` makes every source in the level emit faster in spikes. Spike k, counted from 0, starts at tick `every * (k + 1)` and lasts `length` ticks. During it a source emits `factor + k * growth` times as often, rounded to whole ticks and at least once a tick. Between spikes each source keeps its own `every`. `every` is a whole number of at least 2, `length` is at least 1 and less than `every`, `factor` is at least 1 and `growth` is at least 0.
+`traffic: { every, length, factor, growth }` makes every source in the level emit faster in spikes. Spike k, counted from 0, starts at tick `every * (k + 1)` and lasts `length` ticks. During it a source emits `factor + k * growth` times as often, keeping the fractional rate. A source has one front side, so past one event a tick the extra events cannot leave it: a `whenBlocked: "drop"` source drops them, and a `"wait"` source sends one a tick. Between spikes each source keeps its own `every`. `every` is a whole number of at least 2, `length` is at least 1 and less than `every`, `factor` is at least 1 and `growth` is at least 0.
 
 ```ts
 traffic: { every: 120, length: 50, factor: 2, growth: 0.5 },
