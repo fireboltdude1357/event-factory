@@ -9,7 +9,7 @@ Grow the engine and go from one pack to five.
 The run is done when all of these hold at the head of the stack:
 
 1. `pnpm pack:check packs/<name>` exits 0 for all five packs. Every level's reference solution wins.
-2. Every level of every pack has at least one counterexample the pack wrote itself, beyond the bare map, and it loses. `packs/packs.test.ts` fails when a level has none.
+2. Every level of every pack has at least one counterexample the pack wrote itself, beyond the bare map, and it loses. `packages/cli/test/packs.test.ts` fails when a level has none.
 3. The determinism test runs every level of every pack twice from the same seed and gets identical telemetry.
 4. `pnpm typecheck` and `pnpm test` pass.
 5. The verify skill's `--flow levels` drive plays every level of each new pack to `Level complete` in the real web app, with screenshots in the pack's PR.
@@ -110,7 +110,7 @@ Every level has a reference solution and at least one counterexample written by 
 
 Each milestone lands as one PR. Its check is what must pass before the PR is filed.
 
-- [ ] **H0.** `pnpm test` runs `packs/packs.test.ts`. That test fails if any pack in `packs/` fails `checkLoaded`, if any level lacks a counterexample of its own, or if two runs of any level from one seed differ. `hello-event` gets its first written counterexample. Checked by deleting that counterexample and watching the test fail.
+- [x] **H0.** `pnpm test` runs `packages/cli/test/packs.test.ts`. That test fails if any pack in `packs/` fails `checkPack`, if any level lacks a counterexample of its own, or if two runs of any level from one seed differ. `hello-event` gets its first written counterexample. The test failed on `hello-event` before that counterexample existed.
 - [ ] **E1.** New engine tests prove four things. A partitioned broker keeps per-key order where a competing broker breaks it. Extra consumers past the partition count stay idle. Relinking moves partitions. `inOrder per partitionKey` passes where `per source` fails. The H0 checks still pass.
 - [ ] **E2.** Engine tests prove that a v2 event missing a copied field fails with `reason: "schema"` and reaches the DLQ, that an upcaster turns v1 into v2, and that the loader rejects a source payload missing a field of its version. `bench:types` stays within budget.
 - [ ] **E3.** Engine tests prove that pairs join and emit, that a window expires to its port, that conservation holds with parcels waiting in windows, and that two joiners behind a competing queue miss pairs where a partitioned broker does not.
@@ -125,7 +125,7 @@ Each milestone lands as one PR. Its check is what must pass before the PR is fil
 | Date | Decision | Why | Evidence | Result |
 | --- | --- | --- | --- | --- |
 | 2026-12-10 | D1. Measured the baseline before any change | Each milestone compares against it | `pnpm test` 54 passed, `pack:check packs/order-processing` 4 of 4 | green |
-| 2026-12-10 | D2. The H0 test requires a written counterexample per level, and the loader does not | Requiring it in the loader would break existing packs' format. A repo test holds this repo's packs to the bar without a format change, so there is no question for Tanner | `packs/packs.test.ts` | open |
+| 2026-12-10 | D2. The H0 test requires a written counterexample per level, and the loader does not | Requiring it in the loader would break existing packs' format. A repo test holds this repo's packs to the bar without a format change, so there is no question for Tanner | `packages/cli/test/packs.test.ts`; it failed on `hello-event` before that level got its counterexample | done |
 | 2026-12-10 | D3. Consumer-group rebalancing is folded into partition assignment | Assigning partitions over the consumers linked right now gives rebalance behavior with no new construct | E1 design above | open |
 | 2026-12-10 | D4. Outage windows key on the tick an attempt finishes | An outage is a scheduled condition of the environment, not luck. Every layout sees the same window. Which events fall into it depends on the layout, and that is the lesson a breaker teaches. Rolls with `chance` still hash event identity | E4, to be recorded as `docs/decisions/0002-outage-windows.md` | open |
 | 2026-12-10 | D5. A join is machine configuration, not a fifth archetype | It pairs two inputs and produces through the same ports, retries and outbox a machine already has. ADR 0001 asks for configuration when it fits | E3 design above | open |

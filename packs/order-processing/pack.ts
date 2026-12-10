@@ -224,6 +224,17 @@ export default definePack({
         ],
         legend: { P: { kind: "PaymentService", facing: "east" } },
       },
+      counterexamples: [
+        {
+          why: "A belt straight to the ledger hands it `OrderPlaced`, which it does not book, so the line stops at its door.",
+          map: [
+            "............",
+            "..>>>>>>>>..",
+            "............",
+          ],
+          legend: {},
+        },
+      ],
     },
 
     {
