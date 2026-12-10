@@ -326,7 +326,8 @@ function resolveEvents(decl: PackSource, report: Report): ReadonlyMap<EventTypeI
     if (e.version !== undefined) integer(report, `${path}.version`, e.version, 1);
     checkColor(report, `${path}.color`, e.color);
     const id = EventTypeId(name);
-    const { versions, anyVersionFields } = resolveVersions(name, path, version, fields, e.versions ?? {}, e.key ?? [], report);
+    const everyVersion = [...(e.key ?? []).map((field) => ({ field, role: "key" })), ...(e.partitionKey === undefined ? [] : [{ field: e.partitionKey, role: "partition key" }])];
+    const { versions, anyVersionFields } = resolveVersions(name, path, version, fields, e.versions ?? {}, everyVersion, report);
     events.set(id, { id, doc: e.doc, version, fields, versions, anyVersionFields, key: e.key ?? [], partitionKey: e.partitionKey ?? null, color: e.color ?? palette[i % palette.length] ?? "#888888" });
   });
   return events;
@@ -334,8 +335,8 @@ function resolveEvents(decl: PackSource, report: Report): ReadonlyMap<EventTypeI
 
 /**
  * Older versions are full field sets below the current version. A field keeps
- * one type across versions, and every key field exists in every version, so a
- * key derived from an old event matches the same operation at the new one.
+ * one type across versions, and every key and partition key field exists in
+ * every version, so an old event dedupes and partitions like the new one.
  */
 function resolveVersions(
   name: string,
@@ -343,7 +344,7 @@ function resolveVersions(
   current: number,
   fields: Fields,
   older: { readonly [version: string]: { readonly [field: string]: FieldType } },
-  key: readonly string[],
+  everyVersion: readonly { readonly field: string; readonly role: string }[],
   report: Report,
 ): Pick<EventType, "versions" | "anyVersionFields"> {
   const anyVersionFields = new Map(fields);
@@ -357,7 +358,7 @@ function resolveVersions(
       continue;
     }
     const set = new Map(Object.entries(declared));
-    for (const field of key) if (!set.has(field)) report(vp, `missing key field "${field}"; every version needs the key`);
+    for (const { field, role } of everyVersion) if (!set.has(field)) report(vp, `missing ${role} field "${field}"; every version needs the ${role}`);
     for (const [field, type] of set) {
       const seen = anyVersionFields.get(field);
       if (seen === undefined) {

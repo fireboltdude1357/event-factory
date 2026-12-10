@@ -50,7 +50,8 @@ export interface EventDecl {
   /**
    * The full field set of each older version, keyed by version number below
    * `version`, e.g. `{ 1: { id: "string", phone: "string" } }`. A field keeps
-   * one type in every version, and every `key` field is in every version.
+   * one type in every version, and every `key` and `partitionKey` field is in
+   * every version.
    */
   readonly versions?: { readonly [version: number]: FieldDecls };
   readonly color?: `#${string}`;

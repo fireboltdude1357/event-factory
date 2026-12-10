@@ -221,4 +221,11 @@ describe("loading schema versions", () => {
       { path: "catalog.events.Contact.versions.2", message: "version 2 must be a whole number from 1 to 1, below the current version 2" },
     ]);
   });
+
+  it("rejects an old version without the partition key field", () => {
+    const contact = { version: 2, fields: { id: "string", accountId: "string" }, versions: { 1: { id: "string" } }, partitionKey: "accountId" };
+    expect(issuesOf(withEvent(contact, { values: { id: "a", accountId: "x" } }))).toEqual([
+      { path: "catalog.events.Contact.versions.1", message: 'missing partition key field "accountId"; every version needs the partition key' },
+    ]);
+  });
 });
