@@ -1,4 +1,4 @@
-import type { RenderFrame } from "@event-factory/engine"
+import { spikeAt, type RenderFrame } from "@event-factory/engine"
 import { useEffect, useRef, type PointerEvent } from "react"
 import type { Fx } from "./fx"
 import { createParcelTracker, facingBetween, linksOf, samePoint, stepsBetween, type Facing, type Links, type MovingParcel, type Point } from "./geometry"
@@ -64,7 +64,7 @@ export function Board({
   readonly insets?: Insets
   readonly maxCell?: number
 }) {
-  const { session, scenario, fx, dirty, hover, tickLabel } = level
+  const { session, scenario, fx, dirty, hover, tickLabel, spikeLabel } = level
   const wrap = useRef<HTMLDivElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
   const layout = useRef({ cell: minCell, ox: 0, oy: 0, width: 0, height: 0 })
@@ -155,6 +155,11 @@ export function Board({
         playing,
       })
       if (tickLabel.current) tickLabel.current.textContent = String(frame.tick)
+      if (spikeLabel.current) {
+        const spike = spikeAt(scenario.traffic, frame.tick)
+        spikeLabel.current.hidden = spike === null
+        if (spike) spikeLabel.current.textContent = `spike ×${spike.factor}`
+      }
       // Counted so the verify drive can prove an idle map stops painting.
       cv.dataset.paints = String(++paints.current)
     })
@@ -164,7 +169,7 @@ export function Board({
       observer.disconnect()
       unsubscribe()
     }
-  }, [session, scenario, fx, dirty, hover, tickLabel, maxCell])
+  }, [session, scenario, fx, dirty, hover, tickLabel, spikeLabel, maxCell])
 
   const drag = useRef<{ last: Point; facing: Facing; changedLast: boolean } | null>(null)
 
