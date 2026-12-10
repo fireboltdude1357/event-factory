@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createSim, loadPack, type EventId, type PackIssue, type Sim } from "../src/index.js";
 import { EventTypeId } from "../src/ids.js";
 import { inspect } from "../src/inspect.js";
+import { trace } from "../src/sim/sim.js";
 import { defineCatalog, definePack } from "../src/pack/authoring.js";
 import { belt, finish, load, nothing, tagged } from "./helpers.js";
 
@@ -128,6 +129,12 @@ describe("schema versions", () => {
     expect(upcasts.every((t) => sim.log.get(t.event).version === 2)).toBe(true);
     // The first upcast of each contact has only its own parent with that key. The publisher's redelivery upcasts again, and that one is a duplicate.
     expect(upcasts.map((t) => sim.duplicates.has(t.parcel))).toEqual([false, true, false, true, false, true]);
+
+    // The two upcasts of old-1 list each other as duplicates, never their shared v1 parent.
+    const [first, second] = upcasts;
+    if (first === undefined || second === undefined) throw new Error("no upcasts");
+    expect(trace(sim, first.event).siblings).toEqual([second.event]);
+    expect(trace(sim, second.event).siblings).toEqual([first.event]);
 
     expect(tagged(sim.history, "failed")).toEqual([]);
     const delivered = tagged(sim.history, "delivered").map((t) => idOf(sim, t.event));

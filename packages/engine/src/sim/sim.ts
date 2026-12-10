@@ -448,7 +448,7 @@ export interface Trace {
   readonly descendants: readonly { readonly event: EventRecord; readonly depth: number }[];
   /** Telemetry for every event in path and descendants, in tick order. */
   readonly timeline: readonly Telemetry[];
-  /** Other events with the same idempotency key: the duplicates. */
+  /** Other events with the same idempotency key, outside this chain: the duplicates. An upcast's own parent is not one. */
   readonly siblings: readonly EventId[];
 }
 
@@ -479,6 +479,6 @@ export function trace(sim: Pick<SimView, "log" | "history">, event: EventId): Tr
     path,
     descendants,
     timeline: sim.history.filter((t) => "event" in t && ids.has(t.event)),
-    siblings: sim.log.withKey(target.idempotencyKey).filter((id) => id !== event),
+    siblings: sim.log.withKey(target.idempotencyKey).filter((id) => !ids.has(id)),
   };
 }
