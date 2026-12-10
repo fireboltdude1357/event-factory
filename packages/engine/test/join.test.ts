@@ -202,11 +202,13 @@ describe("windowed joins", () => {
     expect(facts).toEqual(["Worker 1: sending: Reconciled p-1", "Worker 1: held for attempt 2: Capture p-1", "Worker 1: joined with: Settlement p-1"]);
   });
 
-  it("keeps a tick cheap while a large window holds no partners", { timeout: 2000 }, () => {
-    const sim = run({ captures: 1400, settlements: 1, within: 4000 }, oneFeed, { maxTicks: 3000, goals: [{ deliver: 2, type: "Reconciled", at: "Ledger" }] });
+  // Wall time stands in for a work count. On a loaded machine this size took 3.7 s with keyed pairing and 47.6 s with the old
+  // rescan of the window, so the 15 s limit has room for load and still catches the rescan coming back.
+  it("keeps a tick cheap while a large window holds no partners", { timeout: 15_000 }, () => {
+    const sim = run({ captures: 2800, settlements: 1, within: 8000 }, oneFeed, { maxTicks: 6000, goals: [{ deliver: 2, type: "Reconciled", at: "Ledger" }] });
     const entity = entityAt(sim, 3, 0);
     const matcher = entity === undefined ? undefined : sim.entities.get(entity);
-    expect(matcher?.archetype === "machine" ? matcher.state.window.length : 0).toBe(1399);
+    expect(matcher?.archetype === "machine" ? matcher.state.window.length : 0).toBe(2799);
     expect(reconciled(sim).map((e) => e.payload.paymentId)).toEqual(["p-1"]);
   });
 
