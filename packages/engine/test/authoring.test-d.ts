@@ -229,3 +229,134 @@ defineCatalog({
     },
   },
 });
+
+// ---------- schema versions ----------
+
+// Contact v2 dropped `phone` and added `email`.
+const versioned = {
+  belt: base.belt,
+  events: {
+    Contact: { doc: "", version: 2, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } }, key: ["id"] },
+    Texted: { doc: "", fields: { id: "string", phone: "string" } },
+  },
+} as const;
+
+const consumer = { archetype: "machine", title: "", doc: "", workers: 1, outputs: { out: "front" }, unmatched: "refuse", failures: { maxAttempts: 1, exhausted: "drop" } } as const;
+
+// An old consumer copies and filters on a field only v1 has. It loads, and the machine fails v2 events at run time.
+defineCatalog({
+  ...versioned,
+  kinds: { Old: { ...consumer, recipes: [{ consume: "Contact", where: { field: "phone", oneOf: ["555"] }, ticks: 1, emit: [{ port: "out", produce: "Texted", copy: ["id", "phone"] }] }] } },
+});
+
+// An upcaster: v1 in, the same type out at the current version, with `set` filling the new field.
+defineCatalog({
+  ...versioned,
+  kinds: { Up: { ...consumer, recipes: [{ consume: "Contact", where: { version: 1 }, ticks: 1, emit: [{ port: "out", produce: "Contact", copy: ["id"], set: { email: "unknown" } }] }] } },
+});
+
+defineCatalog({
+  ...versioned,
+  kinds: {
+    // @ts-expect-error the produced event is checked at the version it is stamped with, and Contact v2 has no phone
+    Up: { ...consumer, recipes: [{ consume: "Contact", ticks: 1, emit: [{ port: "out", produce: "Contact", copy: ["id", "phone"], set: { email: "x" } }] }] },
+  },
+});
+
+defineCatalog({
+  ...versioned,
+  kinds: {
+    // @ts-expect-error no version of Contact has a field "fax"
+    Old: { ...consumer, recipes: [{ consume: "Contact", ticks: 1, emit: [{ port: "out", produce: "Texted", copy: ["id", "fax"], set: { phone: "" } }] }] },
+  },
+});
+
+// A source payload is typed against the version it is stamped with.
+const contacts = { archetype: "source", title: "", doc: "", whenBlocked: "wait" } as const;
+defineCatalog({
+  ...versioned,
+  kinds: {
+    Crm: {
+      ...contacts,
+      emits: [{ type: "Contact", every: 1, payloads: [{ values: { id: "a", email: "a@x" } }, { version: 2, values: { id: "b", email: "b@x" } }, { version: 1, values: { id: "c", phone: "555" } }] }],
+    },
+  },
+});
+
+defineCatalog({
+  ...versioned,
+  kinds: {
+    // @ts-expect-error a v1 payload has v1's fields, and v1 has no email
+    Crm: { ...contacts, emits: [{ type: "Contact", every: 1, payloads: [{ version: 1, values: { id: "c", email: "c@x" } }] }] },
+  },
+});
+
+defineCatalog({
+  ...versioned,
+  kinds: {
+    // @ts-expect-error a payload at the current version has the current fields, and v2 dropped phone
+    Crm: { ...contacts, emits: [{ type: "Contact", every: 1, payloads: [{ values: { id: "c", phone: "555" } }] }] },
+  },
+});
+
+// An event with no `versions` keeps `version` as a bare tag over the current fields.
+defineCatalog({
+  ...base,
+  kinds: { S: { ...contacts, emits: [{ type: "B", every: 1, payloads: [{ version: 3, values: { id: "x" } }] }] } },
+});
+
+defineCatalog({
+  belt: base.belt,
+  events: {
+    // @ts-expect-error a versioned event needs a key, or its upcast gets a new idempotency key
+    Contact: { doc: "", version: 2, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } } },
+  },
+  kinds: {},
+});
+
+// A version `versions` leaves out is only a tag and carries the current fields. A quoted `versions` key still means a number.
+defineCatalog({
+  belt: base.belt,
+  events: {
+    Contact: { doc: "", version: 3, fields: { id: "string", email: "string" }, versions: { "1": { id: "string", phone: "string" } }, key: ["id"] },
+  },
+  kinds: {
+    Crm: {
+      ...contacts,
+      emits: [{ type: "Contact", every: 1, payloads: [{ version: 2, values: { id: "b", email: "b@x" } }, { version: 1, values: { id: "c", phone: "555" } }] }],
+    },
+  },
+});
+
+defineCatalog({
+  belt: base.belt,
+  events: {
+    Contact: { doc: "", version: 3, fields: { id: "string", email: "string" }, versions: { "1": { id: "string", phone: "string" } }, key: ["id"] },
+  },
+  kinds: {
+    // @ts-expect-error a quoted key declares version 1, and its payloads have v1's fields
+    Crm: { ...contacts, emits: [{ type: "Contact", every: 1, payloads: [{ version: 1, values: { id: "c", email: "c@x" } }] }] },
+  },
+});
+
+defineCatalog({
+  belt: base.belt,
+  events: {
+    Contact: { doc: "", version: 3, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } }, key: ["id"] },
+  },
+  kinds: {
+    // @ts-expect-error a payload stamps a version from 1 to the current one
+    Crm: { ...contacts, emits: [{ type: "Contact", every: 1, payloads: [{ version: 4, values: { id: "c", email: "c@x" } }] }] },
+  },
+});
+
+// A version far past 64 still types: the older-version range widens instead of recursing.
+defineCatalog({
+  belt: base.belt,
+  events: {
+    Contact: { doc: "", version: 5000, fields: { id: "string", email: "string" }, versions: { 1: { id: "string", phone: "string" } }, key: ["id"] },
+  },
+  kinds: {
+    Crm: { ...contacts, emits: [{ type: "Contact", every: 1, payloads: [{ version: 4999, values: { id: "c", email: "c@x" } }, { version: 1, values: { id: "c", phone: "555" } }] }] },
+  },
+});

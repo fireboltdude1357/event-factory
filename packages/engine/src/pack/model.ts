@@ -11,17 +11,27 @@ export type { Facing, OutSide, Side } from "./authoring.js";
 export type FieldValue = string | number | boolean;
 export type Payload = Readonly<Record<string, FieldValue>>;
 
+export type Fields = ReadonlyMap<string, FieldType>;
+
 export interface EventType {
   readonly id: EventTypeId;
   readonly doc: string;
+  /** The current version, which producers stamp. `fields` is its field set. */
   readonly version: number;
-  readonly fields: ReadonlyMap<string, FieldType>;
+  readonly fields: Fields;
+  /** Every declared field set by version, ascending, ending with the current one. */
+  readonly versions: ReadonlyMap<number, Fields>;
+  /** Every field any version declares, with its one type. `copy` and `where` are checked against these. */
+  readonly anyVersionFields: Fields;
   /** Business key fields. Empty means the key is derived from causation. */
   readonly key: readonly string[];
   /** The field whose order matters, or null. A partitioned broker hashes it; without it the broker hashes the idempotency key. */
   readonly partitionKey: string | null;
   readonly color: `#${string}`;
 }
+
+/** The field set of one version. A version with no field set of its own is only a tag and carries the current fields. */
+export const fieldsAt = (type: EventType, version: number): Fields => type.versions.get(version) ?? type.fields;
 
 export type Predicate =
   | { readonly kind: "is"; readonly field: string; readonly value: FieldValue }

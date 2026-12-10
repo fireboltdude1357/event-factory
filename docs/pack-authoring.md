@@ -20,7 +20,7 @@ A pack describes one company's event system as game data: its events, its servic
 
 `--scenario <id>` checks one level. `--json` prints the full result, including each run's metrics and last 50 telemetry records.
 
-The editor catches most mistakes before `pack:check` does: an unknown event in a recipe, an emit on a port that is not in `outputs`, a `copy` field that is missing or has a different type on the produced event, a produced event field that neither `copy` nor `set` supplies, a `key` or `partitionKey` field the event lacks, a partitioned broker without `partitions`, a source payload of the wrong type, a goal or `inOrder` `at` that is not an external sink, a hint on a tag that cannot fire it, and an unknown kind in a legend. `pnpm typecheck` shows them. The loader repeats every check, so a pack written as plain JSON fails with the same paths. The loader is the gate. The editor misses a few cases, such as a `set` built by a helper that sometimes leaves a field out, and `pack:check` still reports them.
+The editor catches most mistakes before `pack:check` does: an unknown event in a recipe, an emit on a port that is not in `outputs`, a `copy` field that is missing or has a different type on the produced event, a produced event field that neither `copy` nor `set` supplies, a `key` or `partitionKey` field the event lacks, a partitioned broker without `partitions`, a source payload of the wrong type, a goal or `inOrder` `at` that is not an external sink, a hint on a tag that cannot fire it, and an unknown kind in a legend. `pnpm typecheck` shows them. The loader repeats every check, so a pack written as plain JSON fails with the same paths. The loader is the gate. The editor misses a few cases, and `pack:check` still reports them. Examples are a `set` built by a helper that sometimes leaves a field out, a field whose type changes between versions, and an old version that lacks a `key` or `partitionKey` field.
 
 ## Mapping your system onto the four archetypes
 
@@ -39,13 +39,15 @@ Every building is one of four archetypes. Everything else is configuration of on
 | Idempotent API (accepts an idempotency key) | `sink` with `dedupe: "idempotencyKey"`, and declare `key` on the event type it receives. |
 | Dead-letter queue | `sink` with `role: { kind: "deadLetter" }`, fed from a machine port named in `failures.exhausted: { route }`. |
 | Schema registry version gate | A machine recipe with `where: { version: 2 }`. Use `unmatched: "refuse"` to model a strict consumer that blocks on the old version, or `unmatched: { route: "port" }` to send it elsewhere. |
+| Schema evolution (an added or a dropped field) | Declare the older field sets in the event type's `versions`. A consumer that copies a field the event's version lacks dead-letters it. See [Schema versions](#schema-versions). |
+| Upcaster | A machine recipe that consumes the old version with `where: { version: 1 }` and produces the same event type, with `set` filling the new fields. |
 | Content-based router, filter | `machine` whose recipes have `ticks: 0` and only `forward` emits, picked by `where`. The inspector calls it "Router". |
 | Retry policy | `machine.failures`: `maxAttempts`, `backoff`, and `exhausted`. |
 | Timeouts, poison messages, crashes after a write | Scenario `faults`, not kinds. See [Faults](#faults). |
 
 A kind describes code. One kind behaves the same in every level. If your company has "PaymentService with retries" and "PaymentService without", declare two kinds.
 
-Not modeled: joins or aggregation across events, and payload fields that change between versions (`version` is a number tag).
+Not modeled: joins or aggregation across events, and a field whose type changes between versions (a field keeps one type in every version).
 
 ## Events
 
@@ -65,7 +67,31 @@ events: {
 - `key` names the fields that identify the business operation. The idempotency key is the type, `:`, and the JSON of the value, such as `OrderPlaced:"ord-14"`. With several fields it is the JSON array of their values, such as `Transfer:["acct-1","op-7"]`. JSON keeps a value such as `ord-14/Billing.0.0` from spelling a key derived from causation. Declare it on any event an idempotent sink receives, so a retry that re-creates the event dedupes the way your real system does. Without `key`, the engine derives one from causation: the root event's source kind, stream and count, plus `/Kind.recipe.emit` for each machine step, such as `Storefront#0.3/PaymentService.0.0`. Two kinds that handle the same event produce different keys. Two buildings of one kind on two fanout branches produce the same key, because they perform the same operation.
 - `partitionKey` names the one field whose order matters, such as `accountId` or `conversationId`. A partitioned broker keeps events with the same value of it in order, and `inOrder` with `per: "partitionKey"` checks order per value. It is separate from `key`: `key` names one business operation, `partitionKey` names the stream of operations that must stay in order. Give two event types the same `partitionKey` field when their events must land in the same partition.
 - `version` (default 1) is stamped on new events. A source payload can override it to mix versions.
+- `versions` lists the full field set of each older version. See [Schema versions](#schema-versions).
 - `color` is optional and is a hex color, `"#f97316"` or `"#f93"`. The loader picks one from a palette when it is missing. The game also gives each event type a silhouette by its position in `events`, so the first five types never differ by color alone.
+
+### Schema versions
+
+An event type's `fields` and `version` are its current schema, the one producers stamp. To teach schema evolution, list each older version's full field set in `versions`:
+
+```ts
+CustomerUpdated: {
+  doc: "v2 replaced `phone` with `email`.",
+  version: 2,
+  fields: { customerId: "string", email: "string" },
+  versions: { 1: { customerId: "string", phone: "string" } },
+  key: ["customerId"],
+}
+```
+
+- Every key in `versions` is a whole number below `version`. A version with no entry is only a tag and carries the current fields.
+- A field keeps one type in every version, and every `key` and `partitionKey` field is in every version. A type with `versions` declares `key`. The loader rejects anything else.
+- A source payload with `version: 1` supplies exactly v1's fields. The editor types it against that version too.
+- `copy` and `where` may name a field from any version, so an old consumer that copies `phone` loads. The produced event must still get every field of its current version.
+- At run time a machine checks the consumed event's own version before any fault roll. If a field the recipe copies is missing, the attempt fails with reason `schema` and the field name. That failure can never succeed, so the machine skips retries and sends the event straight to `failures.exhausted`. It produces nothing.
+- An upcaster consumes the old version and produces the same type at the current version. Its output keeps the input's idempotency key. The input is its parent, so the game does not draw the upcast as a duplicate. A second upcast of the same input, such as from a publisher's redelivery, is a duplicate, and an idempotent sink skips it.
+
+Adding a field is safe for old consumers, because they never copy it. Dropping a field breaks every consumer that copies it. The inspector shows each version of an event type with the fields it added and dropped.
 
 ## Kinds
 
@@ -199,6 +225,7 @@ A violated constraint loses the level at once. The level is won when every goal 
 | Solution lost, out of time, goals short | Raise `maxTicks`, lower goal counts, or speed up the slowest building (`ticks`, `workers`, `ticksPerEvent`). |
 | Solution lost to `maxDeadLettered` or `noLoss` | Read the last telemetry. Raise `maxAttempts`, lower a fault `chance`, or change `seed`. Keep the level's lesson. |
 | Counterexample won | The level does not punish that mistake. Tighten a goal or add the constraint the mistake should break. |
+| A consumer dead-letters events with reason `schema` | The event's version lacks a field the recipe copies. Add an upcaster in front of the consumer, route the old version elsewhere with `where: { version }`, or stop copying the dropped field. |
 | Placement errors at load | The overlay places onto a cell the map already uses, uses a kind missing from `unlocked`, or exceeds `budget`. Unlocked map buildings count against `budget`. |
 
 Use `--json` when the last lines are not enough. Each run's `tailText` names the building as `Title@x,y` and the event by its key field.

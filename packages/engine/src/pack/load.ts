@@ -12,6 +12,7 @@ import { hintTags } from "../sim/telemetry.js";
 import type { FieldType } from "./authoring.js";
 import {
   countPlaced,
+  fieldsAt,
   packBrand,
   type Constraint,
   type Disposal,
@@ -19,6 +20,7 @@ import {
   type EventType,
   type Facing,
   type Fault,
+  type Fields,
   type FieldValue,
   type Goal,
   type Hint,
@@ -228,6 +230,7 @@ export const PackDeclSchema = Schema.Struct({
         key: Schema.optionalKey(Schema.Array(Schema.String)),
         partitionKey: Schema.optionalKey(Schema.String),
         version: Schema.optionalKey(Schema.Number),
+        versions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, FieldTypeSchema))),
         color: Schema.optionalKey(Schema.TemplateLiteral(["#", Schema.String])),
       }),
     ),
@@ -319,12 +322,57 @@ function resolveEvents(decl: PackSource, report: Report): ReadonlyMap<EventTypeI
       if (!fields.has(field)) report(`${path}.key[${k}]`, `${name} has no field "${field}"`);
     });
     if (e.partitionKey !== undefined && !fields.has(e.partitionKey)) report(`${path}.partitionKey`, `${name} has no field "${e.partitionKey}"`);
+    if (e.versions !== undefined && (e.key ?? []).length === 0) report(`${path}.key`, `${name} declares versions, so it needs a key; an upcast keeps its input's idempotency key only through the key fields`);
+    const version = e.version ?? 1;
     if (e.version !== undefined) integer(report, `${path}.version`, e.version, 1);
     checkColor(report, `${path}.color`, e.color);
     const id = EventTypeId(name);
-    events.set(id, { id, doc: e.doc, version: e.version ?? 1, fields, key: e.key ?? [], partitionKey: e.partitionKey ?? null, color: e.color ?? palette[i % palette.length] ?? "#888888" });
+    const everyVersion = [...(e.key ?? []).map((field) => ({ field, role: "key" })), ...(e.partitionKey === undefined ? [] : [{ field: e.partitionKey, role: "partition key" }])];
+    const { versions, anyVersionFields } = resolveVersions(name, path, version, fields, e.versions ?? {}, everyVersion, report);
+    events.set(id, { id, doc: e.doc, version, fields, versions, anyVersionFields, key: e.key ?? [], partitionKey: e.partitionKey ?? null, color: e.color ?? palette[i % palette.length] ?? "#888888" });
   });
   return events;
+}
+
+/**
+ * Older versions are full field sets below the current version. A field keeps
+ * one type across versions, and every key and partition key field exists in
+ * every version, so an old event dedupes and partitions like the new one.
+ */
+function resolveVersions(
+  name: string,
+  path: string,
+  current: number,
+  fields: Fields,
+  older: { readonly [version: string]: { readonly [field: string]: FieldType } },
+  everyVersion: readonly { readonly field: string; readonly role: string }[],
+  report: Report,
+): Pick<EventType, "versions" | "anyVersionFields"> {
+  const anyVersionFields = new Map(fields);
+  const firstSeenIn = new Map([...fields.keys()].map((field) => [field, current]));
+  const versions = new Map<number, Fields>();
+  for (const [label, declared] of Object.entries(older)) {
+    const vp = `${path}.versions.${label}`;
+    const version = Number(label);
+    // One spelling per number, so "01" cannot overwrite "1".
+    if (String(version) !== label || !Number.isInteger(version) || version < 1 || version >= current) {
+      report(vp, `version ${label} must be a whole number from 1 to ${current - 1}, below the current version ${current}`);
+      continue;
+    }
+    const set = new Map(Object.entries(declared));
+    for (const { field, role } of everyVersion) if (!set.has(field)) report(vp, `missing ${role} field "${field}"; every version needs the ${role}`);
+    for (const [field, type] of set) {
+      const seen = anyVersionFields.get(field);
+      if (seen === undefined) {
+        anyVersionFields.set(field, type);
+        firstSeenIn.set(field, version);
+      } else if (!sameType(seen, type))
+        report(`${vp}.${field}`, `"${field}" is ${describeType(type)} here but ${describeType(seen)} in ${name} v${firstSeenIn.get(field)}; a field keeps one type across versions`);
+    }
+    versions.set(version, set);
+  }
+  versions.set(current, fields);
+  return { versions: new Map([...versions].sort(([a], [b]) => a - b)), anyVersionFields };
 }
 
 // Ids are built into idempotency keys (`Kind#...`, `/Kind.recipe.emit`, `Type:value`), so they exclude the separators next to them.
@@ -338,7 +386,7 @@ function eventAt(events: ReadonlyMap<EventTypeId, EventType>, report: Report, pa
 }
 
 /** `fields` null means the event is unknown (already reported) or unnamed, so field checks are skipped. */
-function predicate(report: Report, path: string, where: WhereSource, fields: ReadonlyMap<string, FieldType> | null, eventName: string): Predicate {
+function predicate(report: Report, path: string, where: WhereSource, fields: Fields | null, eventName: string): Predicate {
   if ("version" in where) {
     integer(report, `${path}.version`, where.version, 1);
     return { kind: "version", version: where.version };
@@ -391,10 +439,14 @@ function resolveKinds(decl: PackSource, events: ReadonlyMap<EventTypeId, EventTy
             if (payload.weight !== undefined && !(payload.weight > 0)) report(`${pp}.weight`, `must be > 0, got ${payload.weight}`);
             if (payload.version !== undefined) integer(report, `${pp}.version`, payload.version, 1);
             if (event !== undefined) {
-              for (const field of event.fields.keys()) if (!Object.hasOwn(payload.values, field)) report(`${pp}.values`, `missing field "${field}"`);
+              // A payload stamped with an older version supplies exactly that version's fields.
+              const version = payload.version ?? event.version;
+              const fields = fieldsAt(event, version);
+              const named = version === event.version ? stream.type : `${stream.type} v${version}`;
+              for (const field of fields.keys()) if (!Object.hasOwn(payload.values, field)) report(`${pp}.values`, `missing field "${field}"${version === event.version ? "" : ` of ${named}`}`);
               for (const [field, value] of Object.entries(payload.values)) {
-                const type = event.fields.get(field);
-                if (type === undefined) report(`${pp}.values.${field}`, `${stream.type} has no field "${field}"`);
+                const type = fields.get(field);
+                if (type === undefined) report(`${pp}.values.${field}`, `${named} has no field "${field}"`);
                 else if (typeof value === "object" ? type !== "string" : !fits(type, value))
                   report(`${pp}.values.${field}`, `${typeof value === "object" ? "a seq template" : JSON.stringify(value)} is not ${describeType(type)}`);
               }
@@ -472,7 +524,8 @@ function resolveMachine(
       const set = definedEntries(e.set ?? {});
       if (produced !== undefined && consumed !== undefined) {
         copy.forEach((field, c) => {
-          const from = consumed.fields.get(field);
+          // An old consumer may copy a field only an older version has. The machine checks the event's own version at run time.
+          const from = consumed.anyVersionFields.get(field);
           const to = produced.fields.get(field);
           if (from === undefined) report(`${ep}.copy[${c}]`, `${r.consume} has no field "${field}"`);
           else if (to === undefined) report(`${ep}.copy[${c}]`, `${e.produce} has no field "${field}"`);
@@ -488,7 +541,7 @@ function resolveMachine(
       }
       return { kind: "produce", port, type: EventTypeId(e.produce), copy, set };
     });
-    const where = r.where === undefined ? null : predicate(report, `${rp}.where`, r.where, consumed?.fields ?? null, r.consume);
+    const where = r.where === undefined ? null : predicate(report, `${rp}.where`, r.where, consumed?.anyVersionFields ?? null, r.consume);
     return { index: i, consume: EventTypeId(r.consume), where, ticks: r.ticks, emit };
   });
 
@@ -638,7 +691,7 @@ function resolveScenario(
     return {
       kinds: kindIds,
       event: f.event === undefined ? "any" : EventTypeId(f.event),
-      where: f.where === undefined ? null : predicate(report, `${fp}.where`, f.where, event?.fields ?? null, f.event ?? ""),
+      where: f.where === undefined ? null : predicate(report, `${fp}.where`, f.where, event?.anyVersionFields ?? null, f.event ?? ""),
       chance: f.chance ?? 1,
       timing: f.timing,
     };

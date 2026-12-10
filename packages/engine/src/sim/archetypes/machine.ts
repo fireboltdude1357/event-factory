@@ -71,17 +71,33 @@ export const machine: Behaviour<MachineKind, MachineState> = {
       return then ?? idle;
     };
 
+    const exhaust = (parcel: Parcel, outbox: readonly Outgoing[]): Slot => {
+      const exhausted = kind.failures.exhausted;
+      if (exhausted.kind === "drop") {
+        intents.push({ kind: "drop", parcel, reason: "exhausted" });
+        return flush(outbox, null);
+      }
+      return flush([...outbox, { side: exhausted.port.side, parcel }], null);
+    };
+
     const complete = (slot: Extract<Slot, { phase: "working" }>): Slot => {
       const event = ctx.log.get(slot.parcel.event);
       const recipe = kind.recipes[slot.recipe];
       if (recipe === undefined) return idle;
+      // Before any fault roll. A schema failure can never succeed, so it skips
+      // retries, mints nothing, and is not a fault a breaker counts (D9).
+      const missing = missingField(recipe, event);
+      if (missing !== null) {
+        intents.push({ kind: "fail", parcel: slot.parcel, attempt: slot.attempt, cause: { reason: "schema", timing: "beforeEffect", field: missing } });
+        return exhaust(slot.parcel, []);
+      }
       const fault = faultFor(kind, event, slot.attempt, ctx);
       if (fault === null) {
         if (!recipe.emit.some((e) => e.kind === "forward")) intents.push({ kind: "consume", parcel: slot.parcel });
         return flush(outputs(kind, recipe, slot.parcel, event, ctx, true), null);
       }
 
-      intents.push({ kind: "fail", parcel: slot.parcel, attempt: slot.attempt, timing: fault.timing });
+      intents.push({ kind: "fail", parcel: slot.parcel, attempt: slot.attempt, cause: { reason: "fault", timing: fault.timing } });
       // After the effect, the outputs already happened. The retry will make them
       // again: new event ids, same idempotency keys.
       const outbox = fault.timing === "afterEffect" ? outputs(kind, recipe, slot.parcel, event, ctx, false) : [];
@@ -90,12 +106,7 @@ export const machine: Behaviour<MachineKind, MachineState> = {
         intents.push({ kind: "retry", parcel: slot.parcel, attempt: slot.attempt + 1, at: resumeAt });
         return flush(outbox, { phase: "backoff", parcel: slot.parcel, recipe: slot.recipe, attempt: slot.attempt + 1, resumeAt });
       }
-      const exhausted = kind.failures.exhausted;
-      if (exhausted.kind === "drop") {
-        intents.push({ kind: "drop", parcel: slot.parcel, reason: "exhausted" });
-        return flush(outbox, null);
-      }
-      return flush([...outbox, { side: exhausted.port.side, parcel: slot.parcel }], null);
+      return exhaust(slot.parcel, outbox);
     };
 
     // The slot stays occupied during backoff. Retries cost throughput, on purpose.
@@ -135,6 +146,15 @@ export const machine: Behaviour<MachineKind, MachineState> = {
 function delay(kind: MachineKind, attempt: number): number {
   const { backoff } = kind.failures;
   return backoff.kind === "fixed" ? backoff.ticks : backoff.ticks * 2 ** (attempt - 1);
+}
+
+/** The first field a recipe copies that the event lacks, or null. A payload holds exactly its own version's fields. */
+function missingField(recipe: Recipe, event: EventRecord): string | null {
+  for (const emit of recipe.emit) {
+    if (emit.kind !== "produce") continue;
+    for (const field of emit.copy) if (!Object.hasOwn(event.payload, field)) return field;
+  }
+  return null;
 }
 
 /** The first scenario fault that applies to this attempt. Rolls hash the event's key, never its position. */
