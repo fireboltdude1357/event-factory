@@ -252,24 +252,19 @@ export const machine: Behaviour<MachineKind, MachineState> = {
       return false;
     });
 
+    // Every finished attempt moves the breaker before any retry asks to resume, so no slot's index decides what the breaker lets through.
+    const finished = state.slots.map((slot, index): Slot => {
+      if (slot.phase === "working") return ctx.tick >= slot.doneAt ? complete(slot, index) : slot;
+      return slot.phase === "sending" ? flush(slot.outbox, slot.then) : slot;
+    });
     // The slot stays occupied during backoff. Retries cost throughput, on purpose.
-    // Slots go in index order, so a half-open breaker probes with the held retry in the lowest slot.
-    const worked = state.slots.map((slot, index): Slot => {
-      switch (slot.phase) {
-        case "idle":
-          return slot;
-        case "working":
-          return ctx.tick >= slot.doneAt ? complete(slot, index) : slot;
-        case "backoff": {
-          if (ctx.tick < slot.resumeAt) return slot;
-          if (!admits(index)) return slot.held ? slot : { ...slot, held: true };
-          if (slot.held) intents.push({ kind: "retry", parcel: slot.parcel, attempt: slot.attempt, at: ctx.tick, held: true });
-          const ticks = kind.recipes[slot.recipe]?.ticks ?? 0;
-          return { phase: "working", parcel: slot.parcel, partner: slot.partner, recipe: slot.recipe, attempt: slot.attempt, doneAt: Tick(ctx.tick + ticks) };
-        }
-        case "sending":
-          return flush(slot.outbox, slot.then);
-      }
+    // Only slots that started the tick in backoff resume, in index order, so a half-open breaker probes with the held retry in the lowest slot.
+    const worked = finished.map((slot, index): Slot => {
+      if (slot.phase !== "backoff" || state.slots[index]?.phase !== "backoff" || ctx.tick < slot.resumeAt) return slot;
+      if (!admits(index)) return slot.held ? slot : { ...slot, held: true };
+      if (slot.held) intents.push({ kind: "retry", parcel: slot.parcel, attempt: slot.attempt, at: ctx.tick, held: true });
+      const ticks = kind.recipes[slot.recipe]?.ticks ?? 0;
+      return { phase: "working", parcel: slot.parcel, partner: slot.partner, recipe: slot.recipe, attempt: slot.attempt, doneAt: Tick(ctx.tick + ticks) };
     });
     const outbox = send([...state.outbox, ...expired]);
 
