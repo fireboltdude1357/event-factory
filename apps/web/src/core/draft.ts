@@ -149,7 +149,7 @@ function relative(issue: PackIssue, index: number): DraftIssue {
 export interface ProofRun {
   readonly label: string
   readonly must: "win" | "lose"
-  /** Null when the check stopped before this run, as `pack:check` does after the first failure. */
+  /** Null when the run never happened: counterexamples run only once the solution wins. */
   readonly won: boolean | null
   readonly detail: string
 }
@@ -169,18 +169,14 @@ export function prove(pack: Pack, scenario: Scenario): Proof | DraftIssue {
     return { won, detail: won ? `Won at tick ${report.ticks}.` : `Lost at tick ${report.ticks}. ${lossText(pack, report.status) ?? ""}`.trim() }
   }
   const counterLabel = (index: number) => (index === 0 ? "Bare map" : `Counterexample ${index}`)
-  const solution: ProofRun =
-    verdict.kind === "counterexampleWon" ? { label: "Solution", must: "win", won: true, detail: "Won." } : { label: "Solution", must: "win", ...ran(verdict.kind === "ok" ? verdict.solution : verdict.report) }
+  const solution: ProofRun = { label: "Solution", must: "win", ...ran(verdict.kind === "solutionLost" ? verdict.report : verdict.solution) }
   const counters = scenario.counterexamples.map((c, index): ProofRun => {
     const label = counterLabel(index)
+    const report = verdict.kind === "solutionLost" ? undefined : verdict.counterexamples[index]
+    if (report === undefined) return { label, must: "lose", won: null, detail: "Not run: the solution has to win first." }
+    const run = ran(report)
     const why = index === 0 ? "" : ` ${c.why}`
-    if (verdict.kind === "ok") {
-      const report = verdict.counterexamples[index]
-      return report ? { label, must: "lose", ...ran(report), detail: `${ran(report).detail}${why}` } : { label, must: "lose", won: null, detail: "Not run." }
-    }
-    if (verdict.kind === "counterexampleWon" && scenario.counterexamples.findIndex((x) => x.why === verdict.why) === index)
-      return { label, must: "lose", won: true, detail: `Won at tick ${verdict.report.ticks}, but it should lose.${why}` }
-    return { label, must: "lose", won: null, detail: verdict.kind === "solutionLost" ? "Not run: the solution has to win first." : "Not shown: the check stops at the first counterexample that wins." }
+    return { label, must: "lose", won: run.won, detail: `${run.won ? `Won at tick ${report.ticks}, but it should lose.` : run.detail}${why}` }
   })
   return { passed: verdict.kind === "ok", runs: [solution, ...counters] }
 }

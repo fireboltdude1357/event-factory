@@ -11,7 +11,16 @@ import type { Command } from "./sim/world.js";
 export type ScenarioVerdict =
   | { readonly kind: "ok"; readonly scenario: string; readonly solution: RunReport; readonly counterexamples: readonly RunReport[] }
   | { readonly kind: "solutionLost"; readonly scenario: string; readonly report: RunReport }
-  | { readonly kind: "counterexampleWon"; readonly scenario: string; readonly why: string; readonly report: RunReport };
+  | {
+      readonly kind: "counterexampleWon";
+      readonly scenario: string;
+      /** The first counterexample that won, as an index into `scenario.counterexamples` (0 is the bare map). */
+      readonly index: number;
+      readonly why: string;
+      readonly report: RunReport;
+      readonly solution: RunReport;
+      readonly counterexamples: readonly RunReport[];
+    };
 
 const commandText = (command: Command): string =>
   command.kind === "place" ? `placing "${command.build.kind === "belt" ? "belt" : command.build.id}"` : `${command.kind} command`;
@@ -38,13 +47,14 @@ export function checkScenario(pack: Pack, scenario: Scenario): Result.Result<Sce
   return Result.gen(function* () {
     const solution = yield* run(pack, scenario, { kind: "solution" }, `${path}.solution`);
     if (solution.status.outcome.kind !== "won") return { kind: "solutionLost", scenario: scenario.id, report: solution } as const;
-    const counterexamples: { readonly why: string; readonly report: RunReport }[] = [];
+    const counterexamples: RunReport[] = [];
     // Index 0 is the bare map loadPack adds; the pack's own counterexamples follow.
-    for (const [index, c] of scenario.counterexamples.entries()) {
-      counterexamples.push({ why: c.why, report: yield* run(pack, scenario, { kind: "counterexample", index }, `${path}.counterexamples[${index - 1}]`) });
+    for (const index of scenario.counterexamples.keys()) {
+      counterexamples.push(yield* run(pack, scenario, { kind: "counterexample", index }, `${path}.counterexamples[${index - 1}]`));
     }
-    const won = counterexamples.find((c) => c.report.status.outcome.kind === "won");
-    if (won !== undefined) return { kind: "counterexampleWon", scenario: scenario.id, why: won.why, report: won.report } as const;
-    return { kind: "ok", scenario: scenario.id, solution, counterexamples: counterexamples.map((c) => c.report) } as const;
+    const index = counterexamples.findIndex((r) => r.status.outcome.kind === "won");
+    const report = counterexamples[index];
+    if (report !== undefined) return { kind: "counterexampleWon", scenario: scenario.id, index, why: scenario.counterexamples[index]?.why ?? "", report, solution, counterexamples } as const;
+    return { kind: "ok", scenario: scenario.id, solution, counterexamples } as const;
   });
 }
