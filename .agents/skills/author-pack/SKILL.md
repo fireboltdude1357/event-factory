@@ -56,15 +56,15 @@ pnpm test                                          # packs.test.ts: every level 
 
 `--scenario <id>` narrows `pack:check` and `losses.ts` to one level. `docs/pack-authoring.md` has a table of usual fixes under "When a check fails".
 
-Read every line `losses.ts` prints. A counterexample that loses "out of time" while its `why` describes a broken rule passes the check without proving the lesson. Fix the level until the loss matches the `why`. When you find a loophole, add it as a counterexample first, watch it win, then change the level until it loses.
+Read every line `losses.ts` prints. A counterexample that loses "out of time" while its `why` describes a broken rule passes the check without proving the lesson. Its last record tells a stall (`stalled`, long before the limit) from a line that was only slow (deliveries up to the limit). Fix the level until the loss matches the `why`. When you find a loophole, add it as a counterexample first, watch it win, then change the level until it loses.
 
 ## 6. Verify in the browser
 
 Use the verify skill (`.agents/skills/verify/SKILL.md`) with its run ID, doctor and cleanup steps.
 
 - **Solo.** Spawn `web` with `--env EVENT_FACTORY_PACK=packs/<name>` and drive `--flow levels` and `--flow idle`. The other flows use `order-processing` coordinates.
-- **Shelf.** Spawn `shelf` with no `EVENT_FACTORY_PACK` and drive `--flow shelf`. Start the server after the pack directory exists, because the shelf lists `packs/` at startup. Confirm the new pack's card opens.
-- **Look.** Open every level's screenshot. Check that the map fits, the brief reads well, event colors and building glyphs are distinct, and `Show solution` then `Play` ends in `Level complete` with the debrief.
+- **Shelf.** Spawn `shelf` with no `EVENT_FACTORY_PACK` and drive `--flow shelf`. Start the server after the pack directory exists, because the shelf lists `packs/` at startup. The flow counts every card but opens only `cdc-ledger` and `order-processing`, so open the new pack yourself: `shots.mjs --url http://localhost:<shelf port>/#/<id> --level 0` screenshots its level list and its first level. `--level` is a 0-based index, and its default of 3 times out on a pack with fewer than four levels.
+- **Look.** Open every screenshot. Check that the map fits, the brief reads well, event colors are distinct, and `Show solution` then `Play` ends in `Level complete` with the debrief. Kinds that do different jobs need different glyphs. A naive and a correct variant of one service may share a glyph, as `RetryingClient` and `BreakerClient` do, because their titles differ.
 
 ## 7. Deliver
 

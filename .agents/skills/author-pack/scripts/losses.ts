@@ -2,6 +2,9 @@
 // `pack:check` proves that a counterexample loses. This shows what it lost to, so you can see
 // whether the level's constraint did the work the `why` claims.
 //
+// Under a loss that ran out of time it prints the run's last record. A line that stalled ends early
+// on `stalled`. A line that was only slow keeps delivering until the time limit.
+//
 // From the repo root:
 //   pnpm exec tsx .agents/skills/author-pack/scripts/losses.ts packs/<name> [--scenario <id>]
 // Exits with pack:check's code: 0 all proved, 1 a level failed, 2 the pack did not load.
@@ -14,6 +17,7 @@ type Constraint = { readonly kind: string; readonly n?: number; readonly ticks?:
 type LossReason = { readonly kind: "outOfTime" } | { readonly kind: "constraint"; readonly index: number };
 type Report = {
   readonly ticks: number;
+  readonly tailText: readonly string[];
   readonly status: {
     readonly outcome: { readonly kind: "won" } | { readonly kind: "lost"; readonly reason: LossReason };
     readonly constraints: readonly { readonly constraint: Constraint }[];
@@ -48,7 +52,11 @@ const whys = new Map(raw.scenarios.map((s) => [s.id, (s.counterexamples ?? []).m
 const describe = (report: Report): string => {
   const { outcome, constraints } = report.status;
   if (outcome.kind === "won") return `won at tick ${report.ticks}`;
-  if (outcome.reason.kind === "outOfTime") return `lost at tick ${report.ticks}: out of time, goals short`;
+  if (outcome.reason.kind === "outOfTime") {
+    // Tail lines read "t=69 stalled  PaymentService@5,1". The run's own records say nothing about the line.
+    const last = report.tailText.findLast((line) => !/^t=\d+ +(hint|objectiveProgress|finished)\b/.test(line));
+    return `lost at tick ${report.ticks}: out of time, goals short${last === undefined ? "" : `\n            last record: ${last.replace(/ {2,}/g, " ")}`}`;
+  }
   const { kind, ...params } = constraints[outcome.reason.index]?.constraint ?? { kind: "unknown constraint" };
   const detail = Object.entries(params).map(([k, v]) => `${k}=${v}`).join(" ");
   return `lost at tick ${report.ticks}: ${kind}${detail === "" ? "" : ` (${detail})`}`;

@@ -8,7 +8,7 @@ Field and constraint semantics are in [`docs/pack-authoring.md`](../../../../doc
 
 - **One decision.** Fix everything but the lesson on the map. Locked map buildings set the topology, so the player chooses only the part that teaches. `settlement` `halves-must-meet` puts both reconcilers, the posting service and the ledger on the map and unlocks only the two brokers. Walls (`#`) block a belt that would skip the building under test (`realtime-messaging` `push-when-offline`).
 - **The wrong tool is in the palette.** A counterexample can only use `unlocked` kinds within `budget`, so a mistake the player cannot build cannot be proved. Unlock the naive kind beside the right one and budget both: `{ SlowEndpoint: 1, FastEndpoint: 1 }`, `{ RetryingClient: 1, BreakerClient: 1 }`, `{ InsertBalanceCache: 1, UpsertBalanceCache: 1 }`, `MessageLog2` beside `MessageLog3`.
-- **Budget the solution tight.** If two workers win, budget two, so "add more of the same" is not a way out unless that is the lesson.
+- **Budget the solution tight.** If two workers win, budget two, so "add more of the same" is not a way out unless that is the lesson. An unlocked kind with no `budget` entry has no limit, which suits brokers and belts.
 - **The brief states the goal and the rule in the player's terms**, with the numbers they need: "within 55 ticks of its payment", "send no order to the DLQ". It names the problem, not the answer.
 - **The debrief names the lesson in the company's words** and says why the wrong answer fails. It is the line a player remembers.
 - **Hints fire on the failure a counterexample shows.** Use the tag that the wrong layout raises (`keyOutOfOrder`, `expired`, `breakerOpened`, `deadLettered`, `stalled` with `kind`), plus one early `tick` hint that points at the inspector.
@@ -23,16 +23,16 @@ For each level, write a counterexample for every entry on this list that a playe
 4. **The right tool in the wrong place.** A topic in front of the router instead of behind it, or a queue in front of an endpoint that replies last.
 5. **The side door.** Routing the failure somewhere it is not counted: sending v1 events from a DLQ port to an old handler, or dropping unmatched halves instead of routing them to exceptions.
 
-Then run `losses.ts` and read each loss. A counterexample that loses to "out of time" when its `why` describes a broken rule means the rule is not doing the work. Either the line stalls (which is the lesson, as with a missing DLQ) or the level needs the constraint that names the mistake. Prefer a named constraint, because the player's loss card shows it.
+Then run `losses.ts` and read each loss. A counterexample that loses to "out of time" when its `why` describes a broken rule means the rule is not doing the work. Read its last record. A `stalled` record long before the limit is a stall, which can be the lesson, as with a missing DLQ. Deliveries up to the limit mean the line was only slow, and the level needs the constraint that names the mistake. Prefer a named constraint, because the player's loss card shows it.
 
 ## Calibration
 
 - Start with a solution that wins with room to spare, then tighten the constraint until each counterexample loses. Read the solution's `metrics.maxLatency` in `pack:check --json` and keep the limit above it with slack: `payment-webhooks` `fulfillment-outage` wins at 47 against a limit of 55.
-- A player's correct layout is rarely the reference layout. Before you settle a number, lengthen the solution's belts by a few tiles in a scratch edit and confirm it still wins. This matters most for outage windows and traffic spikes, where the layout changes which events the schedule hits.
+- A player's correct layout is rarely the reference layout. Before you settle a number, commit the pack, lengthen the solution's belts by a few tiles, confirm it still wins, and `git restore` the file. This matters most for outage windows and traffic spikes, where the layout changes which events the schedule hits.
 - If the solution loses to bad luck, change `seed` before you weaken the lesson.
 - List faults with always-on faults first. The first fault whose roll hits applies, so a poison event must not get a lucky `afterEffect` success.
 - Give work a cost that varies, so a competing queue really does reorder. Order levels use a slow recipe picked by `where` on a field: large balances in `cdc-ledger`, photos in `realtime-messaging`. With equal work, a queue can keep order by accident.
-- Partitions hash the JSON of the `partitionKey` value modulo `partitions`. Choose key values, check which partition each lands on, and write the spread in a comment, as `realtime-messaging` does at the top of its file.
+- Choose partition key values with `pnpm exec tsx .agents/skills/author-pack/scripts/partitions.ts <partitions> <value>...`, which runs the engine's own hash. Write the spread in a comment, as `realtime-messaging` does at the top of its file.
 - `maxLatency` counts from the root event's creation, so a queue placed ahead of a slow step only moves the wait. For a join it counts from the consumed side's root.
 
 ## Recipes by lesson
