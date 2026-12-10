@@ -183,7 +183,7 @@ const catalog = defineCatalog({
 
     ForgetfulReconciler: {
       archetype: "machine",
-      title: "Reconciler (drops unmatched)",
+      title: "Dropping reconciler",
       doc: "Same matching and the same 90-tick window, but when a half's window runs out it logs a warning and throws the half away. It needs no exceptions queue.",
       glyph: "R",
       outputs: { out: "front" },
