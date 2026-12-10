@@ -62,6 +62,21 @@ function FactRow({ fact, pack, onInspect }: { readonly fact: Fact; readonly pack
           ))}
         </>
       )
+    case "eventType": {
+      const current = pack.events.get(fact.id)?.version
+      return (
+        <Pair label={fact.label}>
+          <button
+            type="button"
+            onClick={() => onInspect({ kind: "eventType", id: fact.id })}
+            className="rounded-sm underline decoration-rule underline-offset-2 hover:decoration-ink"
+          >
+            {fact.id} v{fact.version}
+          </button>
+          {current !== undefined && current !== fact.version && <span className="text-amber"> producers now stamp v{current}</span>}
+        </Pair>
+      )
+    }
     case "versions":
       return <VersionHistory versions={fact.versions} />
   }

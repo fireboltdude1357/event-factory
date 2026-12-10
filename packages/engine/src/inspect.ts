@@ -20,6 +20,8 @@ export type Fact =
   | { readonly kind: "text"; readonly label: string; readonly value: string }
   | { readonly kind: "count"; readonly label: string; readonly value: number }
   | { readonly kind: "event"; readonly label: string; readonly event: EventId } //  clickable
+  /** The event type at the version one event was stamped with. Clickable: it opens the type's fields and versions. */
+  | { readonly kind: "eventType"; readonly label: string; readonly id: EventTypeId; readonly version: number }
   | { readonly kind: "payload"; readonly fields: readonly { readonly name: string; readonly value: string }[] }
   /** Schema history, oldest first. The last entry is the current version. `added` and `dropped` compare with the version before. */
   | { readonly kind: "versions"; readonly versions: readonly VersionDiff[] };
@@ -185,17 +187,13 @@ function versionFacts(type: EventType): Fact[] {
 function eventInspection(sim: SimView, record: EventRecord): Inspection {
   const type = sim.pack.events.get(record.type);
   const t = trace(sim, record.id);
-  const older: Fact[] =
-    type !== undefined && record.version !== type.version
-      ? [{ kind: "text", label: "Schema", value: `v${record.version}, while producers now stamp v${type.version}` }]
-      : [];
   return {
     title: `${record.type} v${record.version}`,
     doc: type?.doc ?? "",
     role: "Event",
     facts: [
       { kind: "payload", fields: Object.entries(record.payload).map(([name, value]) => ({ name, value: String(value) })) },
-      ...older,
+      { kind: "eventType", label: "Schema", id: record.type, version: record.version },
       { kind: "text", label: "Idempotency key", value: record.idempotencyKey },
       { kind: "event", label: "Correlation (root)", event: record.correlation },
       { kind: "text", label: "Produced by", value: sim.labelOf(record.producer) },
