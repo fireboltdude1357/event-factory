@@ -32,7 +32,7 @@ const catalog = defineCatalog({
       color: "#a855f7",
     },
     WebhookAcknowledged: {
-      doc: "The merchant's `200 OK` to one delivery. The provider waits a few seconds for it. If it comes too late, the provider counts the delivery as failed and sends the event again.",
+      doc: "The merchant's `200 OK` to one delivery. A real provider waits a few seconds for it, counts a late reply as a failed delivery, and sends the event again later. Here a reply later than the level's limit loses the level on the spot, because that retry is the trouble you are avoiding.",
       fields: { eventId: "string" },
       key: ["eventId"],
       color: "#94a3b8",
@@ -296,7 +296,7 @@ const catalog = defineCatalog({
     Replies: {
       archetype: "sink",
       title: "provider (replies)",
-      doc: "The provider's side of the connection, waiting for the merchant's `200 OK`. A delivery answered too late counts as failed, and the provider sends it again later.",
+      doc: "The provider's side of the connection, waiting for the merchant's `200 OK`. A real provider counts a late answer as a failed delivery and retries it. In this level a reply later than the limit breaks the rule and ends the run.",
       glyph: "R",
       accepts: ["WebhookAcknowledged"],
       ticksPerEvent: 1,
