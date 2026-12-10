@@ -333,7 +333,7 @@ async function editorFlow() {
     await page.locator("canvas[data-cell]").waitFor()
     await page.waitForTimeout(400)
     await shot(`editor-${tag}-open`)
-    const opened = page.url().endsWith("#/edit/when-payments-fail")
+    const opened = page.url().endsWith("#/:edit/when-payments-fail")
     record(`editor-${tag}-opens-from-level`, opened, `Edit a copy opened ${page.url()}`)
 
     // The map: the ledger moves from (10, 1) to (10, 2).

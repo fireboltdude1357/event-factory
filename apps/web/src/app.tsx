@@ -2,6 +2,7 @@ import { loadPack, PackDeclSchema, type PackInvalid } from "@event-factory/engin
 import { Effect, Option, Result, Schema } from "effect"
 import { useSyncExternalStore } from "react"
 import packSource from "virtual:pack"
+import { parseRoute, routeHash } from "./core/route"
 import { Editor } from "./look/editor"
 import { PlayLevel } from "./look/level"
 import { LevelSelect } from "./look/select"
@@ -15,33 +16,23 @@ const subscribeHash = (onChange: () => void) => {
   window.addEventListener("hashchange", onChange)
   return () => window.removeEventListener("hashchange", onChange)
 }
-/** A fragment with malformed percent-encoding names no level, so it shows the level list. */
-const readHash = () => {
-  try {
-    return decodeURIComponent(window.location.hash.replace(/^#\/?/, ""))
-  } catch {
-    return ""
-  }
-}
-
 const open = (scenarioId: string) => {
-  window.location.hash = scenarioId === "" ? "" : `/${encodeURIComponent(scenarioId)}`
+  window.location.hash = routeHash({ kind: "level", id: scenarioId })
 }
 
-/** `#/edit` starts a new level and `#/edit/<scenarioId>` a copy of that level. The editor route wins over a level called `edit`. */
-const edit = (scenarioId: string | null) => {
-  window.location.hash = scenarioId === null ? "/edit" : `/edit/${encodeURIComponent(scenarioId)}`
+const edit = (from: string | null) => {
+  window.location.hash = routeHash({ kind: "edit", from })
 }
 
 export function App() {
-  const route = useSyncExternalStore(subscribeHash, readHash)
+  const route = parseRoute(useSyncExternalStore(subscribeHash, () => window.location.hash))
   if (Result.isFailure(loaded)) return <PackIssues error={loaded.failure} />
   const pack = loaded.success
-  if ((route === "edit" || route.startsWith("edit/")) && Option.isSome(source)) {
-    const from = route === "edit" ? null : route.slice("edit/".length)
-    return <Editor key={route} source={source.value} pack={pack} from={from} onExit={() => open(from ?? "")} />
+  if (route.kind === "edit" && Option.isSome(source)) {
+    const { from } = route
+    return <Editor key={routeHash(route)} source={source.value} pack={pack} from={from} onExit={() => open(from ?? "")} />
   }
-  const scenario = pack.scenarios.find((s) => s.id === route)
+  const scenario = route.kind === "level" ? pack.scenarios.find((s) => s.id === route.id) : undefined
   return scenario ? (
     <PlayLevel key={scenario.id} pack={pack} scenario={scenario} exitTo="levels" onExit={() => open("")} onOpen={open} onEdit={() => edit(scenario.id)} />
   ) : (

@@ -3,6 +3,7 @@ import { Still } from "../core/board"
 import { Markdown } from "../core/markdown"
 import { parOf, useProgress } from "../core/progress"
 import { startFrame } from "../core/stills"
+import { routeHash } from "../core/route"
 import { confettiColors } from "./draw"
 import { paint } from "./paint"
 
@@ -46,7 +47,7 @@ export function LevelSelect({ pack, onOpen, onEdit }: { readonly pack: Pack; rea
             return (
               <li key={s.id}>
                 <a
-                  href={`#/${encodeURIComponent(s.id)}`}
+                  href={`#${routeHash({ kind: "level", id: s.id })}`}
                   data-level={s.id}
                   onClick={(e) => {
                     e.preventDefault()

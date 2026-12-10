@@ -4,7 +4,7 @@ The level editor builds one draft level of the loaded pack on the game's own boa
 
 ## Sub-features
 
-- `editor-open` opens from a level's `Edit a copy` button (`#/edit/<scenarioId>`, a copy under a new id such as `when-payments-fail-copy`) or the level list's `Level editor` button (`#/edit`, an empty 12x5 level).
+- `editor-open` opens from a level's `Edit a copy` button (`#/:edit/<scenarioId>`, a copy under a new id such as `when-payments-fail-copy`) or the level list's `Level editor` button (`#/:edit`, an empty 12x5 level). Level ids are written URI-encoded, which always escapes `:`, so a level named `edit` still opens as a level.
 - `editor-layers` switches the board between `Map`, `Solution` and each `Counterexample N`. `+ Counterexample` adds an empty overlay. A counterexample has a `Why it loses` field and `Remove`.
 - `editor-paint` paints the picked piece from the `Pieces` tray: `Erase`, `Wall` (map layer only), the belt, and every catalog kind. `Rotate` (or `R`, `Shift+R`) turns the next piece, a belt drags into a run, and erase and wall paint along a drag. On an overlay, a cell the map already uses is refused with a toast.
 - `editor-settings` edits id, title, seed, max ticks, width and height, brief and debrief on the `Level` page, and parts, budget, goals, rules, faults (JSON) and hints (JSON) on the `Rules` page.
@@ -18,13 +18,13 @@ The level editor builds one draft level of the loaded pack on the game's own boa
 
 - From a level: the `Edit` button (accessible name `Edit a copy`) in the level header.
 - From the level list: `✎ Level editor` under the pack title.
-- Directly: `#/edit` or `#/edit/<scenarioId>`.
+- Directly: `#/:edit` or `#/:edit/<scenarioId>`.
 
 ## Driving it with Playwright
 
 Preconditions: the dev server is up and Doctor passes, the pack is `packs/order-processing`, and the drive runs from the repo root. Each browser context starts with no saved draft.
 
-- **Open.** Open level 4, click `Edit a copy`. The URL ends in `#/edit/when-payments-fail` and `canvas[data-cell]` appears.
+- **Open.** Open level 4, click `Edit a copy`. The URL ends in `#/:edit/when-payments-fail` and `canvas[data-cell]` appears.
 - **Map.** Click the `Map` tab. In the `Pieces` group pick `Erase` and click cell `(10, 1)`, then pick `General ledger` facing east and click `(10, 2)`. The `Rotate` button's label says the facing (`Rotate, facing east`).
 - **Solution.** Click the `Solution` tab, pick the belt (`Kafka partition`), rotate to south, click `(9, 1)`, rotate to east, click `(9, 2)`.
 - **Refused.** Still on `Solution`, click `(1, 1)`, the storefront's cell. A `status` toast reads `That cell is part of the map. Change it on the Map layer.`
