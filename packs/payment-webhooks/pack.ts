@@ -335,7 +335,7 @@ const catalog = defineCatalog({
 
     DeadLetterQueue: {
       archetype: "sink",
-      title: "webhooks DLQ",
+      title: "DLQ",
       doc: "Where an event goes once the merchant has given up on it. Someone on call replays these by hand.",
       glyph: "D",
       ticksPerEvent: 1,
