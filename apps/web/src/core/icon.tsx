@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react"
 import type { Look } from "./level"
 
-export type IconSubject = Look | "belt" | "erase"
+export type IconSubject = Look | "belt" | "erase" | "wall"
 export type IconPainter = (ctx: CanvasRenderingContext2D, size: number, what: IconSubject) => void
 
 /** A palette icon drawn by the direction's own painter, so the button shows exactly what lands on the map. */

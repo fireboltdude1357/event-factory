@@ -3,7 +3,7 @@ import type { Scene } from "../core/board"
 import { easeOut, easeOutBack, scatter, type Fx, type FxKind } from "../core/fx"
 import { angles, vectors } from "../core/geometry"
 import { token } from "./belts"
-import { block, tab } from "./blocks"
+import { block, tab, woodBlock } from "./blocks"
 import { arrowHead, bad, calm, confettiColors, display, ink, key, line, ok, rail, rubber, stroke, toyColor, warn, white } from "./draw"
 
 const labels: Partial<Record<FxKind, { readonly text: string; readonly color: string }>> = {
@@ -313,6 +313,9 @@ export function cursor(ctx: CanvasRenderingContext2D, scene: Scene) {
     stroke(ctx, rubber, c * 0.36, run)
     ctx.lineCap = "butt"
     arrowHead(ctx, v.x * c * 0.08, v.y * c * 0.08, angles[ghost.facing], c * 0.13, white)
+  } else if (ghost.what.kind === "wall") {
+    ctx.globalAlpha = ghost.ok ? 0.75 : 0.4
+    woodBlock(ctx, c)
   } else {
     ctx.globalAlpha = ghost.ok ? 0.8 : 0.45
     // Every output it will have once placed, so a second port is not a surprise.

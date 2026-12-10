@@ -1,8 +1,8 @@
-import type { RenderFrame } from "@event-factory/engine"
-import { useEffect, useRef, type PointerEvent } from "react"
-import type { Fx } from "./fx"
+import type { RenderFrame, Scenario, Session } from "@event-factory/engine"
+import { useEffect, useRef, type PointerEvent, type RefObject } from "react"
+import type { Fx, FxStore } from "./fx"
 import { createParcelTracker, facingBetween, linksOf, samePoint, stepsBetween, type Facing, type Links, type MovingParcel, type Point } from "./geometry"
-import { eraser, type LevelController, type Look } from "./level"
+import type { Look } from "./level"
 
 /** What the active tool would do at the hovered cell. */
 export interface Ghost {
@@ -10,7 +10,42 @@ export interface Ghost {
   readonly facing: Facing
   /** Whether the cell is free for it (or, for the eraser, holds something removable). */
   readonly ok: boolean
-  readonly what: { readonly kind: "belt" } | { readonly kind: "erase" } | { readonly kind: "building"; readonly look: Look }
+  readonly what: { readonly kind: "belt" } | { readonly kind: "erase" } | { readonly kind: "wall" } | { readonly kind: "building"; readonly look: Look }
+}
+
+/** What the board asks its owner to do. */
+export interface BoardActions {
+  /** Applies the current tool at a cell. Returns whether anything changed. `quiet` suppresses the rejection toast and shake. */
+  use(at: Point, facing: Facing, quiet: boolean): boolean
+  rotate(at: Point, to: Facing): void
+  remove(at: Point): void
+  inspect(at: Point): void
+  /** A belt drag turned: the tool keeps facing the way the run is going. */
+  facingChanged(facing: Facing): void
+}
+
+/**
+ * What the board needs from its owner: the level screen or the level editor.
+ * The session only supplies frames; every change goes through `actions`.
+ */
+export interface BoardModel {
+  readonly session: Session
+  /** Gives the map's size. */
+  readonly scenario: Scenario
+  readonly fx: FxStore
+  readonly dirty: RefObject<boolean>
+  readonly hover: RefObject<Point | null>
+  readonly tickLabel: RefObject<HTMLElement | null>
+  /**
+   * The picked tool, or null, when a click inspects. A `run` drag lays a belt
+   * run that turns at corners, and a `paint` drag applies the tool to every
+   * cell it crosses.
+   */
+  readonly tool: { readonly facing: Facing; readonly drag: "run" | "paint" | null } | null
+  readonly selected: Point | null
+  readonly actions: BoardActions
+  /** What the tool would do at the hovered cell, or null to show only the hover outline. */
+  ghostAt(frame: RenderFrame, at: Point): Ghost | null
 }
 
 /** One frame's worth of everything a painter draws. Sizes are CSS pixels; the context is already scaled for the display. */
@@ -59,7 +94,7 @@ export function Board({
   insets = noInsets,
   maxCell = 96,
 }: {
-  readonly level: LevelController
+  readonly level: BoardModel
   readonly paint: Painter
   readonly insets?: Insets
   readonly maxCell?: number
@@ -149,7 +184,7 @@ export function Board({
         oy,
         hover: hover.current,
         selected: level.selected,
-        ghost: ghostOf(level, frame, hover.current),
+        ghost: hover.current && level.ghostAt(frame, hover.current),
         fx: fx.active(now),
         ending: fx.ending(now),
         playing,
@@ -191,7 +226,7 @@ export function Board({
     if (e.button !== 0) return
     if (!tool) return actions.inspect(at)
     const changed = actions.use(at, tool.facing, false)
-    if (tool.id === "belt" || tool.id === eraser) {
+    if (tool.drag !== null) {
       drag.current = { last: at, facing: tool.facing, changedLast: changed }
       e.currentTarget.setPointerCapture(e.pointerId)
     }
@@ -204,7 +239,7 @@ export function Board({
     if (!run || !at || samePoint(at, run.last)) return
     const { tool, actions } = latest.current.level
     for (const next of stepsBetween(run.last, at)) {
-      if (tool?.id === eraser) {
+      if (tool?.drag === "paint") {
         actions.use(next, run.facing, true)
         run.last = next
         continue
@@ -239,21 +274,6 @@ export function Board({
       />
     </div>
   )
-}
-
-function ghostOf(level: LevelController, frame: RenderFrame, at: Point | null): Ghost | null {
-  const { tool, toolLook } = level
-  if (!tool || !at || level.outcome) return null
-  const belt = frame.belts.find((b) => samePoint(b.at, at))
-  const building = frame.buildings.find((b) => samePoint(b.at, at))
-  const wall = frame.terrain[at.y * frame.width + at.x] === "wall"
-  const free = !wall && !building
-  if (tool.id === eraser) return { at, facing: tool.facing, ok: (belt !== undefined && !belt.locked) || (building !== undefined && !building.locked), what: { kind: "erase" } }
-  // The same rules the level applies: a locked belt cannot be re-aimed, and a building replaces only an empty belt of the player's.
-  if (tool.id === "belt") return { at, facing: tool.facing, ok: free && (belt === undefined || !belt.locked || belt.facing === tool.facing), what: { kind: "belt" } }
-  const replaceable = belt === undefined || (!belt.locked && !frame.parcels.some((p) => samePoint(p.at, at)))
-  const inStock = level.palette.find((p) => p.id === tool.id)?.remaining !== 0
-  return toolLook && { at, facing: tool.facing, ok: free && replaceable && inStock, what: { kind: "building", look: toolLook } }
 }
 
 /**
