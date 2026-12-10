@@ -472,7 +472,7 @@ export default definePack({
       id: "typing-lane",
       title: "Typing in its own lane",
       brief:
-        "The app now shows when someone is typing, and there are three `TypingStarted` for every message. Every message must still reach the phone within 45 ticks of being sent. Typing indicators do not need saving, and they do not need the log.",
+        "The app now shows when someone is typing, and there are three `TypingStarted` for every message. The gateway puts everything on one work queue. Every message must still reach the phone within 40 ticks of being sent. Typing indicators do not need saving, and they do not need the log.",
       debrief:
         "Typing indicators are worth nothing a few seconds later. In their own lane they skip the log and the workers, so they never stand in front of a message.",
       seed: 4,
@@ -480,23 +480,27 @@ export default definePack({
       map: [
         ".............",
         ".............",
-        ".G.........P.",
+        ".G>Q.......P.",
         ".............",
         ".............",
       ],
-      legend: { G: { kind: "TypingGateway", facing: "east" }, P: { kind: "RecipientPhone", facing: "east" } },
+      legend: {
+        G: { kind: "TypingGateway", facing: "east" },
+        Q: { kind: "WorkQueue", facing: "east" },
+        P: { kind: "RecipientPhone", facing: "east" },
+      },
       unlocked: ["belt", "DeliveryWorker", "MessageLog3", "TypeRouter"],
       budget: { DeliveryWorker: 2, TypeRouter: 1 },
       goals: [{ deliver: 16, type: "MessageReady", at: "RecipientPhone" }],
-      constraints: [{ kind: "noLoss" }, { kind: "maxLatency", ticks: 45, type: "MessageReady" }],
+      constraints: [{ kind: "noLoss" }, { kind: "maxLatency", ticks: 40, type: "MessageReady" }],
       hints: [{ when: { tick: 60 }, text: "Click a worker. How much of its time goes to typing indicators?" }],
       solution: {
         map: [
-          ".....>W>>>v..",
-          ".....^....v..",
-          "..>R>L>W>>>..",
-          "...v......^..",
-          "...>>>>>>>^..",
+          ".......>W>v..",
+          ".......^..v..",
+          "....>R>L>W>..",
+          ".....v....^..",
+          ".....>>>>>^..",
         ],
         legend: {
           R: { kind: "TypeRouter", facing: "east" },
@@ -508,15 +512,40 @@ export default definePack({
         {
           why: "Typing indicators share the log and the workers with messages, so each message waits behind a pile of them.",
           map: [
-            "...>>W>>>>v..",
-            "...^......v..",
-            "..>L>>W>>>>..",
+            ".....>>W>>v..",
+            ".....^....v..",
+            "....>L>>W>>..",
             ".............",
             ".............",
           ],
           legend: {
             L: { kind: "MessageLog3", facing: "east" },
             W: { kind: "DeliveryWorker", facing: "east" },
+          },
+        },
+        {
+          why: "One worker right after the queue spends most of its time saving typing indicators, so messages wait in the queue behind them.",
+          map: [
+            ".............",
+            ".............",
+            "....W>>>>>>..",
+            ".............",
+            ".............",
+          ],
+          legend: { W: { kind: "DeliveryWorker", facing: "east" } },
+        },
+        {
+          why: "Two workers on the queue still share their time between messages and typing indicators, so messages wait behind them.",
+          map: [
+            "...>>>>>>>v..",
+            "...N......v..",
+            "....W>>>>>>..",
+            ".............",
+            ".............",
+          ],
+          legend: {
+            W: { kind: "DeliveryWorker", facing: "east" },
+            N: { kind: "DeliveryWorker", facing: "north" },
           },
         },
       ],
