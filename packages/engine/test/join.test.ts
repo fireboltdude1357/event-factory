@@ -326,7 +326,7 @@ describe("loading a join", () => {
     Settlement: { doc: "", fields: { paymentId: "string", settled: "number", amount: "string" } },
     Reconciled: { doc: "", fields: { paymentId: "string", settled: "number" } },
   };
-  const issues = (recipe: Record<string, unknown>, eventOverrides: Record<string, unknown> = {}) => {
+  const issues = (recipe: Record<string, unknown>, eventOverrides: Record<string, unknown> = {}, later: readonly Record<string, unknown>[] = []) => {
     const decl = {
       id: "bad",
       title: "",
@@ -349,6 +349,7 @@ describe("loading a join", () => {
                 emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "settled"] }],
                 ...recipe,
               },
+              ...later,
             ],
             unmatched: "refuse",
             failures: { maxAttempts: 1, exhausted: "drop" },
@@ -411,6 +412,38 @@ describe("loading a join", () => {
     expect(issues({ emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "settled", "fee"] }] }, fee)).toEqual([
       `${at}.emit[0].copy[2]: "fee" is string on Settlement but number on Reconciled`,
     ]);
+  });
+
+  describe("beside other recipes", () => {
+    const more = { Refund: { doc: "", fields: { paymentId: "string", settled: "number" } }, Chargeback: { doc: "", fields: { paymentId: "string", settled: "number" } } };
+    const joining = (consume: string, type: string) => ({
+      consume,
+      join: { type, on: "paymentId", within: 5, expired: "drop" },
+      ticks: 1,
+      emit: [{ port: "out", produce: "Reconciled", copy: ["paymentId", "settled"] }],
+    });
+    const second = "catalog.kinds.M.recipes[1]";
+
+    it("rejects a join whose partner type an earlier join takes", () => {
+      expect(issues({}, more, [joining("Refund", "Settlement")])).toEqual([`${second}: recipes[0] takes every Settlement first, so this join never gets one`]);
+    });
+
+    it("rejects a join that consumes a type an earlier join takes", () => {
+      expect(issues({}, more, [joining("Settlement", "Refund")])).toEqual([`${second}: recipes[0] takes every Settlement first, so this join never gets one`]);
+    });
+
+    it("rejects a join behind a recipe that consumes every event of one of its types", () => {
+      const plain = { consume: "Refund", ticks: 1, emit: [{ forward: "out" }] };
+      expect(issues({}, more, [plain, joining("Refund", "Chargeback")])).toEqual([
+        `catalog.kinds.M.recipes[2]: recipes[1] takes every Refund first, so this join never gets one`,
+      ]);
+    });
+
+    it("loads joins over different types, and a join behind a recipe with a where", () => {
+      expect(issues({}, more, [joining("Refund", "Chargeback")])).toEqual([]);
+      const some = { consume: "Refund", where: { field: "settled", above: 1 }, ticks: 1, emit: [{ forward: "out" }] };
+      expect(issues({}, more, [some, joining("Refund", "Chargeback")])).toEqual([]);
+    });
   });
 });
 
