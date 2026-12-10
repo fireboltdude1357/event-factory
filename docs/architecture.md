@@ -19,10 +19,12 @@ The engine is a deterministic, headless factory simulation. A pack describes a c
 | `packages/engine/src/sim/objectives.ts` | `Metrics`, `observe` and `evaluate`. |
 | `packages/engine/src/sim/sim.ts` | `createSim`, `step`, `runScenario`, `trace`, and telemetry formatting. |
 | `packages/engine/src/inspect.ts` | Docs, live facts and derived role names for anything the player clicks. |
+| `packages/engine/src/check.ts` | `checkScenario`: the proof a level owes, that its solution wins and every counterexample loses. `pack:check` runs it per scenario and the web editor runs it on a draft. |
 | `packages/engine/src/session.ts` | The browser seam: clock, snapshot, render frame, listeners, and `rewind`, which returns to tick 0 with the layout as it stands. |
 | `apps/web/src/core/` | The game with no look: the level controller (`level.ts`), the canvas host (`board.tsx`), belt joins and parcel paths (`geometry.ts`), timed effects (`fx.ts`), sound, progress and text. |
+| `apps/web/src/core/draft.ts`, `editor.ts`, `grid.ts`, `literal.ts`, `paint-board.ts` | The level editor with no look: a draft is one raw scenario in pack source format, validated by `loadPack`, proved by `checkScenario`, saved in `localStorage` and exported as a TypeScript literal. |
 | `apps/web/src/look/` | How the game looks: the canvas painter (`paint.ts` and the modules it draws with) and the level and level-list screens. It reads the core and draws. Replacing this folder restyles the game without touching a rule. |
-| `packages/cli/src/` | `pack:check`. |
+| `packages/cli/src/` | `pack:check`: imports a pack, loads it, runs `checkScenario` on each level and formats the result. |
 | `packs/order-processing/pack.ts` | The example pack. |
 
 The package `exports` map exposes only `.` and `./author`, so engine internals cannot be imported from outside.
