@@ -87,7 +87,7 @@ const legend = {
   X: { kind: "Exceptions", facing: "south" },
 } as const;
 
-const run = (options: Options, map = twoFeeds, extra: Partial<Pick<Level, "faults" | "goals">> = {}, each?: (sim: Sim) => void): Sim => {
+const run = (options: Options, map = twoFeeds, extra: Partial<Pick<Level, "faults" | "goals" | "maxTicks">> = {}, each?: (sim: Sim) => void): Sim => {
   const pack = load(
     definePack({
       id: "join",
@@ -199,6 +199,14 @@ describe("windowed joins", () => {
     const fault = { kinds: ["Matcher"], chance: 1, timing: "afterEffect" } as const;
     run({ captures: 1, settlements: 1 }, ["S>>M..", "...X.."], { faults: [fault] }, watch);
     expect(facts).toEqual(["Worker 1: sending: Reconciled p-1", "Worker 1: held for attempt 2: Capture p-1", "Worker 1: joined with: Settlement p-1"]);
+  });
+
+  it("keeps a tick cheap while a large window holds no partners", { timeout: 2000 }, () => {
+    const sim = run({ captures: 1400, settlements: 1, within: 4000 }, oneFeed, { maxTicks: 3000, goals: [{ deliver: 2, type: "Reconciled", at: "Ledger" }] });
+    const entity = entityAt(sim, 3, 0);
+    const matcher = entity === undefined ? undefined : sim.entities.get(entity);
+    expect(matcher?.archetype === "machine" ? matcher.state.window.length : 0).toBe(1399);
+    expect(reconciled(sim).map((e) => e.payload.paymentId)).toEqual(["p-1"]);
   });
 
   it("pairs a batch of 20 captures followed by 20 settlement lines with one worker", () => {

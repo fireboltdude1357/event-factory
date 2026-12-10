@@ -152,23 +152,34 @@ export const machine: Behaviour<MachineKind, MachineState> = {
     };
 
     // Halves meet before windows close, so a partner that arrived on a window's last tick still pairs.
-    // Each half pairs with the oldest waiting half of the other type with the same join value.
-    const waiting: Waiting[] = [];
+    // Each half pairs with the oldest waiting half of the other type with the same join value,
+    // found through queues keyed by recipe and half, then by value, so a large window costs one pass.
+    const queues = new Map<string, Map<FieldValue, Waiting[]>>();
+    const queue = (recipe: number, half: Waiting["half"]) => {
+      const key = `${recipe}:${half}`;
+      const byValue = queues.get(key) ?? new Map<FieldValue, Waiting[]>();
+      queues.set(key, byValue);
+      return byValue;
+    };
+    const met = new Set<Waiting>();
     const paired: Pair[] = [...state.paired];
     for (const half of state.window) {
-      const mate = waiting.findIndex((w) => w.recipe === half.recipe && w.half !== half.half && w.on === half.on);
-      const other = waiting[mate];
+      const other = queue(half.recipe, half.half === "consume" ? "join" : "consume").get(half.on)?.shift();
       if (other === undefined) {
-        waiting.push(half);
+        const mine = queue(half.recipe, half.half);
+        const waiting = mine.get(half.on);
+        if (waiting === undefined) mine.set(half.on, [half]);
+        else waiting.push(half);
         continue;
       }
-      waiting.splice(mate, 1);
+      met.add(half).add(other);
       const [consumed, partner] = half.half === "consume" ? [half, other] : [other, half];
       paired.push({ parcel: consumed.parcel, partner: partner.parcel, recipe: half.recipe });
       intents.push({ kind: "joined", parcel: consumed.parcel, partner: partner.parcel });
     }
     const expired: Outgoing[] = [];
-    const window = waiting.filter((w) => {
+    const window = state.window.filter((w) => {
+      if (met.has(w)) return false;
       if (ctx.tick < w.expiresAt) return true;
       intents.push({ kind: "expired", parcel: w.parcel });
       const disposal = kind.recipes[w.recipe]?.join?.expired;
