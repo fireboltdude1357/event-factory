@@ -309,9 +309,12 @@ async function phoneFlow() {
     await button(page, "Show solution").tap()
     await button(page, "2×").tap()
     await button(page, "Play").tap()
-    await page.locator("[data-spike]").waitFor({ state: "visible", timeout: 60_000 }).catch(() => {})
+    const spike = page.locator("[data-spike]")
+    const hit = await spike.waitFor({ state: "visible", timeout: 60_000 }).then(() => true, () => false)
     await page.waitForTimeout(800)
+    const during = await spike.isVisible()
     await shot("phone-endless-spike")
+    record("phone-endless-spike", hit && during, hit ? `HUD shows "${await spike.innerText()}", still shown 800 ms in: ${during}` : "no spike within 60 s at 2×")
     const run = await runEndless(page, (b) => b.tap())
     await page.waitForTimeout(1500)
     await shot("phone-endless-over")
@@ -404,7 +407,7 @@ async function endlessFlow() {
   const own = await runEndless(page, (b) => b.click())
   await page.waitForTimeout(1500)
   await shot("endless-best")
-  const best = (await page.getByText("Best run", { exact: true }).count()) > 0
+  const best = await page.locator("[data-new-best]").isVisible()
   const complete = (await page.getByText(/counts as complete/).count()) > 0
   record("endless-best-run", own.over && best && complete, `own layout survived ${own.ticks} ticks; Best run badge: ${best}, level counts as complete: ${complete}`)
 

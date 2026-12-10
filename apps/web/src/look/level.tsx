@@ -576,7 +576,7 @@ function EndlessResult({
         {outcome.assisted
           ? "That was the reference solution, so the run is not your best. Clear the map and build your own."
           : barText(level.snapshot.passedAt, ticks, run.bar)}
-        {outcome.newBest && <span className="ml-1.5 inline-block -rotate-2 rounded-md border-2 border-ink bg-[#ffd60a] px-1.5 font-display text-xs font-bold uppercase">Best run</span>}
+        {outcome.newBest && <span data-new-best className="ml-1.5 inline-block -rotate-2 rounded-md border-2 border-ink bg-[#ffd60a] px-1.5 font-display text-xs font-bold uppercase">Best run</span>}
       </p>
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <button type="button" className={`${key} bg-[#2ec36b] px-4 py-2 text-base text-white`} onClick={level.restart}>
