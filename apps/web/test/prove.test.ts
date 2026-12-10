@@ -58,4 +58,11 @@ describe("validate", () => {
     expect(validation.kind).toBe("invalid")
     expect(validation.kind === "invalid" ? validation.issues.map((i) => i.path) : []).toEqual(["maxTicks"])
   })
+
+  it("lists the tick limit beside the draft's other issues", () => {
+    const validation = validate(source, { ...draft, unlocked: ["belt", "Nope"], maxTicks: 10_000_000 })
+    const paths = validation.kind === "invalid" ? validation.issues.map((i) => i.path) : []
+    expect(paths[0]).toBe("maxTicks")
+    expect(paths.slice(1).some((p) => p.startsWith("unlocked"))).toBe(true)
+  })
 })

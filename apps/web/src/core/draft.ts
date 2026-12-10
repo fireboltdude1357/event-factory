@@ -134,10 +134,11 @@ export const tickLimit = 10_000
 
 export function validate(source: PackSource, draft: Draft): Validation {
   // A draft restored from storage never passed through the Max ticks field, so the cap is checked here.
-  if (draft.maxTicks > tickLimit) return { kind: "invalid", issues: [{ path: "maxTicks", message: `at most ${tickLimit} ticks in the editor` }] }
+  const tooLong: DraftIssue[] = draft.maxTicks > tickLimit ? [{ path: "maxTicks", message: `at most ${tickLimit} ticks in the editor` }] : []
   const index = source.scenarios.length
   const loaded = Effect.runSync(Effect.result(loadPack({ ...source, scenarios: [...source.scenarios, draft] })))
-  if (Result.isFailure(loaded)) return { kind: "invalid", issues: loaded.failure.issues.map((issue) => relative(issue, index)) }
+  if (Result.isFailure(loaded)) return { kind: "invalid", issues: [...tooLong, ...loaded.failure.issues.map((issue) => relative(issue, index))] }
+  if (tooLong.length > 0) return { kind: "invalid", issues: tooLong }
   const scenario = loaded.success.scenarios[index]
   return scenario ? { kind: "valid", pack: loaded.success, scenario } : { kind: "invalid", issues: [{ path: "scenarios", message: "the draft did not load" }] }
 }
