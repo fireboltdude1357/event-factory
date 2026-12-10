@@ -11,15 +11,27 @@ export type { Facing, OutSide, Side } from "./authoring.js";
 export type FieldValue = string | number | boolean;
 export type Payload = Readonly<Record<string, FieldValue>>;
 
+export type Fields = ReadonlyMap<string, FieldType>;
+
 export interface EventType {
   readonly id: EventTypeId;
   readonly doc: string;
+  /** The current version, which producers stamp. `fields` is its field set. */
   readonly version: number;
-  readonly fields: ReadonlyMap<string, FieldType>;
+  readonly fields: Fields;
+  /** Every declared field set by version, ascending, ending with the current one. */
+  readonly versions: ReadonlyMap<number, Fields>;
+  /** Every field any version declares, with its one type. `copy` and `where` are checked against these. */
+  readonly anyVersionFields: Fields;
   /** Business key fields. Empty means the key is derived from causation. */
   readonly key: readonly string[];
+  /** The field whose order matters, or null. A partitioned broker hashes it; without it the broker hashes the idempotency key. */
+  readonly partitionKey: string | null;
   readonly color: `#${string}`;
 }
+
+/** The field set of one version. A version with no field set of its own is only a tag and carries the current fields. */
+export const fieldsAt = (type: EventType, version: number): Fields => type.versions.get(version) ?? type.fields;
 
 export type Predicate =
   | { readonly kind: "is"; readonly field: string; readonly value: FieldValue }
@@ -48,11 +60,24 @@ export type Emit =
       readonly set: Payload;
     };
 
-/** `index` is stable within its kind and feeds idempotency keys. */
+/**
+ * A windowed join: each consumed event waits for an event of `type` with the
+ * same `on` value, for at most `within` ticks. A half whose window runs out
+ * leaves through `expired`.
+ */
+export interface Join {
+  readonly type: EventTypeId;
+  readonly on: string;
+  readonly within: number;
+  readonly expired: Disposal;
+}
+
+/** `index` is stable within its kind and feeds idempotency keys. A join recipe has no `where` and only produces. */
 export interface Recipe {
   readonly index: number;
   readonly consume: EventTypeId;
   readonly where: Predicate | null;
+  readonly join: Join | null;
   readonly ticks: number;
   readonly emit: readonly Emit[];
 }
@@ -78,12 +103,12 @@ export interface SourceKind extends KindBase {
   readonly whenBlocked: "wait" | "drop";
 }
 
-export interface BrokerKind extends KindBase {
+/** A partitioned broker's `capacity` is one buffer shared by its partitions. */
+export type BrokerKind = KindBase & {
   readonly archetype: "broker";
-  readonly delivery: "competing" | "fanout";
   readonly capacity: number;
   readonly whenFull: "block" | "drop";
-}
+} & ({ readonly delivery: "competing" | "fanout" } | { readonly delivery: "partitioned"; readonly partitions: number });
 
 export interface MachineKind extends KindBase {
   readonly archetype: "machine";
@@ -95,7 +120,23 @@ export interface MachineKind extends KindBase {
     readonly maxAttempts: number;
     readonly backoff: { readonly kind: "fixed" | "doubling"; readonly ticks: number };
     readonly exhausted: Disposal;
+    /** Stops calling a failing downstream. Null means the machine keeps trying every parcel. */
+    readonly breaker: Breaker | null;
   };
+}
+
+/**
+ * Opens after `opensAfter` fault failures in a row, refuses work for
+ * `cooldown` ticks, then lets one probe through. `opensAfter < maxAttempts`,
+ * so an event whose attempts fail in a row opens it with attempts to spare.
+ * The count is the machine's, not the event's: with several workers another
+ * event's success can reset it between one event's failures, so the failure
+ * that opens the breaker can be its event's last. Then another held retry, or
+ * the next event a recipe takes, is the probe.
+ */
+export interface Breaker {
+  readonly opensAfter: number;
+  readonly cooldown: number;
 }
 
 export interface SinkKind extends KindBase {
@@ -149,6 +190,12 @@ export interface Fault {
   readonly where: Predicate | null;
   readonly chance: number;
   readonly timing: "beforeEffect" | "afterEffect";
+  /**
+   * An outage: the fault applies only to attempts that finish at a tick `t`
+   * with `from <= t < until`. Null means always. The window is scheduled by
+   * tick, so which events fall inside it depends on the layout (ADR 0003).
+   */
+  readonly during: { readonly from: number; readonly until: number } | null;
 }
 
 export type Goal = { readonly deliver: number; readonly type: EventTypeId | "any"; readonly at: KindId | "anyExternal" };
@@ -158,13 +205,46 @@ export type Constraint =
   | { readonly kind: "noDuplicateEffects" }
   | { readonly kind: "maxDeadLettered"; readonly n: number }
   | { readonly kind: "maxLatency"; readonly ticks: number; readonly type: EventTypeId | "any" }
-  | { readonly kind: "inOrder"; readonly at: KindId | "anyExternal" };
+  | { readonly kind: "inOrder"; readonly at: KindId | "anyExternal"; readonly per: "source" | "partitionKey" };
 
 export interface Hint {
   readonly text: string;
   readonly when:
     | { readonly kind: "telemetry"; readonly on: HintTag; readonly kindId: KindId | "any" }
     | { readonly kind: "tick"; readonly tick: number };
+}
+
+/**
+ * Traffic spikes, scheduled by tick like an outage window. Spike k (from 0)
+ * starts at tick `every * (k + 1)` and lasts `length` ticks. During it every
+ * source emits `factor + k * growth` times as often. `length < every`, so
+ * spikes never touch.
+ */
+export interface Traffic {
+  readonly every: number;
+  readonly length: number;
+  readonly factor: number;
+  readonly growth: number;
+}
+
+/** The spike running at `tick` and how many times as often sources emit in it, or null between spikes. Pure in the tick. */
+export function spikeAt(traffic: Traffic | null, tick: number): { readonly index: number; readonly factor: number } | null {
+  if (traffic === null || tick < traffic.every) return null;
+  const index = Math.floor(tick / traffic.every) - 1;
+  if (tick - traffic.every * (index + 1) >= traffic.length) return null;
+  return { index, factor: traffic.factor + index * traffic.growth };
+}
+
+/**
+ * The most times a stream can come due in one tick. Past one a tick the extra events drop or wait anyway, and the cap
+ * keeps a huge factor, or one that growth has raised over a long endless run, from minting without end in one tick.
+ */
+export const maxDuePerTick = 16;
+
+/** Ticks, possibly fractional, from an emission at `tick` to the stream's next one, for a stream that emits every `every` ticks. */
+export function emitInterval(traffic: Traffic | null, every: number, tick: number): number {
+  const spike = spikeAt(traffic, tick);
+  return spike === null ? every : Math.max(every / spike.factor, 1 / maxDuePerTick);
 }
 
 export interface Scenario {
@@ -183,6 +263,10 @@ export interface Scenario {
   readonly unlocked: ReadonlySet<KindId | "belt">;
   readonly budget: ReadonlyMap<KindId, number>;
   readonly faults: readonly Fault[];
+  /** Traffic spikes on every source, or null for steady traffic. */
+  readonly traffic: Traffic | null;
+  /** The level offers an endless run: the same level with no `maxTicks`, scored by ticks survived. Its sources never run out. */
+  readonly endless: boolean;
   readonly goals: readonly [Goal, ...Goal[]];
   readonly constraints: readonly Constraint[];
   readonly hints: readonly Hint[];

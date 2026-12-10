@@ -19,10 +19,21 @@ const field = "w-full rounded-lg border-2 border-ink bg-white/80 px-2 py-1 text-
 export function Editor({ source, pack, from, onExit }: { readonly source: PackSource; readonly pack: Pack; readonly from: string | null; readonly onExit: () => void }) {
   const editor = useEditor(source, from)
   const [playing, setPlaying] = useState(false)
+  const [endless, setEndless] = useState(false)
   const { validation } = editor
 
+  // A draft is the only level here: the endless switch flips the run in place, and any other open returns to the editor.
   if (playing && validation.kind === "valid")
-    return <PlayLevel pack={validation.pack} scenario={validation.scenario} exitTo="editor" onExit={() => setPlaying(false)} onOpen={() => setPlaying(false)} />
+    return (
+      <PlayLevel
+        pack={validation.pack}
+        scenario={validation.scenario}
+        endless={endless}
+        exitTo="editor"
+        onExit={() => setPlaying(false)}
+        onOpen={(_, next) => (next === undefined ? setPlaying(false) : setEndless(next))}
+      />
+    )
 
   return (
     <div className="toy-bench flex min-h-dvh flex-col font-sans text-ink lg:h-dvh lg:overflow-hidden">

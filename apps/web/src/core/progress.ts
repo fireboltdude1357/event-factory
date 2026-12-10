@@ -2,71 +2,89 @@ import { runScenario, type Pack, type Scenario } from "@event-factory/engine"
 import { Result } from "effect"
 import { useSyncExternalStore } from "react"
 
-/** Per level id: the fewest ticks the player has won it in. A level with no entry is not yet won. */
-export type Progress = ReadonlyMap<string, number>
+/** Per level id: the player's best score. A level with no entry has none yet. */
+export type Bests = ReadonlyMap<string, number>
 
-const listeners = new Set<() => void>()
-const cache = new Map<string, Progress>()
+/**
+ * One best score per level, kept in localStorage per pack and shared by every
+ * tab. `beats(score, best)` says whether a new score replaces the stored one.
+ */
+function bestStore(prefix: string, beats: (score: number, best: number) => boolean) {
+  const listeners = new Set<() => void>()
+  const cache = new Map<string, Bests>()
+  const storageKey = (pack: Pack) => `${prefix}${pack.id}`
 
-const prefix = "event-factory:progress:"
-const storageKey = (pack: Pack) => `${prefix}${pack.id}`
-
-function load(pack: Pack): Progress {
-  const progress = new Map<string, number>()
-  try {
-    const parsed: unknown = JSON.parse(localStorage.getItem(storageKey(pack)) ?? "{}")
-    if (parsed !== null && typeof parsed === "object")
-      for (const [id, v] of Object.entries(parsed)) if (v !== null && typeof v === "object" && "best" in v && typeof v.best === "number") progress.set(id, v.best)
-  } catch {
-    // Unreadable or blocked storage: start with no progress.
+  const load = (pack: Pack): Bests => {
+    const bests = new Map<string, number>()
+    try {
+      const parsed: unknown = JSON.parse(localStorage.getItem(storageKey(pack)) ?? "{}")
+      if (parsed !== null && typeof parsed === "object")
+        for (const [id, v] of Object.entries(parsed)) if (v !== null && typeof v === "object" && "best" in v && typeof v.best === "number") bests.set(id, v.best)
+    } catch {
+      // Unreadable or blocked storage: start with nothing.
+    }
+    return bests
   }
-  return progress
+
+  const read = (pack: Pack): Bests => {
+    let bests = cache.get(pack.id)
+    if (!bests) {
+      bests = load(pack)
+      cache.set(pack.id, bests)
+    }
+    return bests
+  }
+
+  /** Records a score. Returns true when it beat the stored best, or was the first. */
+  const record = (pack: Pack, scenario: Scenario, score: number): boolean => {
+    // Storage may hold scores another tab saved since this one loaded, and the cache may hold scores storage refused to keep.
+    const before = new Map(load(pack))
+    for (const [id, best] of read(pack)) {
+      const stored = before.get(id)
+      before.set(id, stored === undefined || beats(best, stored) ? best : stored)
+    }
+    const prior = before.get(scenario.id)
+    const beat = prior === undefined || beats(score, prior)
+    const next = beat ? new Map(before).set(scenario.id, score) : before
+    cache.set(pack.id, next)
+    // Written every time, not only on a new best: an earlier write may have been refused, and this one may get through.
+    try {
+      localStorage.setItem(storageKey(pack), JSON.stringify(Object.fromEntries([...next].map(([id, best]) => [id, { best }]))))
+    } catch {
+      // Kept for this page only.
+    }
+    for (const notify of listeners) notify()
+    return beat
+  }
+
+  const subscribe = (onChange: () => void) => {
+    // Another tab saved a score: drop the cache so the next read sees it.
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== null && !e.key.startsWith(prefix)) return
+      cache.clear()
+      onChange()
+    }
+    listeners.add(onChange)
+    window.addEventListener("storage", onStorage)
+    return () => {
+      listeners.delete(onChange)
+      window.removeEventListener("storage", onStorage)
+    }
+  }
+
+  const use = (pack: Pack): Bests => useSyncExternalStore(subscribe, () => read(pack))
+  return { record, use }
 }
 
-function read(pack: Pack): Progress {
-  let progress = cache.get(pack.id)
-  if (!progress) {
-    progress = load(pack)
-    cache.set(pack.id, progress)
-  }
-  return progress
-}
+/** Wins: the fewest ticks the player has won each level in. A level with no entry is not yet won. */
+const wins = bestStore("event-factory:progress:", (ticks, best) => ticks < best)
+export const recordWin = wins.record
+export const useProgress = wins.use
 
-/** Records a win. Returns true when it beat the stored best, or was the first. */
-export function recordWin(pack: Pack, scenario: Scenario, ticks: number): boolean {
-  // Storage may hold wins another tab saved since this one loaded, and the cache may hold wins storage refused to keep.
-  const before = new Map(load(pack))
-  for (const [id, best] of read(pack)) before.set(id, Math.min(best, before.get(id) ?? best))
-  const prior = before.get(scenario.id)
-  const beat = prior === undefined || ticks < prior
-  const next = beat ? new Map(before).set(scenario.id, ticks) : before
-  cache.set(pack.id, next)
-  // Written on every win, not only a new best: an earlier write may have been refused, and this one may get through.
-  try {
-    localStorage.setItem(storageKey(pack), JSON.stringify(Object.fromEntries([...next].map(([id, best]) => [id, { best }]))))
-  } catch {
-    // Kept for this page only.
-  }
-  for (const notify of listeners) notify()
-  return beat
-}
-
-const subscribe = (onChange: () => void) => {
-  // Another tab saved progress: drop the cache so the next read sees it.
-  const onStorage = (e: StorageEvent) => {
-    if (e.key !== null && !e.key.startsWith(prefix)) return
-    cache.clear()
-    onChange()
-  }
-  listeners.add(onChange)
-  window.addEventListener("storage", onStorage)
-  return () => {
-    listeners.delete(onChange)
-    window.removeEventListener("storage", onStorage)
-  }
-}
-
-export const useProgress = (pack: Pack): Progress => useSyncExternalStore(subscribe, () => read(pack))
+/** Endless runs: the most ticks the player's own layout has survived on each endless level. */
+const runs = bestStore("event-factory:endless:", (ticks, best) => ticks > best)
+export const recordRun = runs.record
+export const useBestRuns = runs.use
 
 const pars = new WeakMap<Scenario, number | null>()
 

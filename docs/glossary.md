@@ -1,6 +1,8 @@
 # Glossary
 
 - **Event.** A fact, recorded once in the run's event log with a type, version, payload, origin, correlation and idempotency key.
+- **Schema version.** One field set of an event type. `fields` is the current version, which producers stamp. `versions` lists the full field set of each older one. A field keeps one type in every version.
+- **Upcaster.** A machine recipe that consumes an old version of an event type and produces the same type at the current version. Its output keeps the input's idempotency key and is not a duplicate.
 - **Parcel.** One delivery of an event: the thing on a belt. Fanout copies and publisher duplicates are extra parcels of the same event.
 - **Idempotency key.** The identity of the business operation behind an event. Built from the event type's `key` fields when declared, otherwise derived from causation: the root's source kind, stream and count, then the machine kind, recipe and emit of each step. A retry after an `afterEffect` fault creates a new event with the same key.
 - **Correlation.** The id of the root event that started a chain. Every event a chain produces carries it.
@@ -11,13 +13,24 @@
 - **Shelf.** The web app's root screen when no `EVENT_FACTORY_PACK` is set: one card per pack in `packs/`, each opening that pack's level list.
 - **Catalog.** The part of a pack that describes the system: the belt, the event types and the kinds.
 - **Scenario.** One level: a map, an unlocked palette, faults, goals, constraints, hints, a reference solution and counterexamples.
-- **Fault.** Scenario-level chaos on machine kinds: a failure before or after the effect, by chance or always. Rolls depend on the event's key, never on layout.
+- **Fault.** Scenario-level chaos on machine kinds: a failure before or after the effect, by chance or always. Rolls depend on the event's key, never on layout. An outage window adds a schedule by tick.
+- **Outage window.** A fault's `during: { from, until }`. The fault applies only to attempts that finish at a tick `t` with `from <= t < until`. Every layout sees the same window, but which events fall in it depends on the layout (ADR 0003).
+- **Traffic spike.** A stretch of `length` ticks, set by a scenario's `traffic`, in which every source emits `factor + k * growth` times as often, where k counts the spikes from 0. Spike k starts at tick `every * (k + 1)`. It is a schedule by tick, like an outage window (ADR 0003).
+- **Endless run.** A scenario with `endless: true` played with no `maxTicks`. It ends when a constraint breaks, and its score is the ticks survived. Reaching `maxTicks` with every goal met counts as a win of the level.
+- **Circuit breaker.** A machine's `failures.breaker`. Closed, it counts fault failures in a row. Open, it refuses events other than join halves and holds retries and pairs for `cooldown` ticks. Half-open, it lets one probe through, and the probe's result closes or reopens it. Schema failures never count.
+- **Probe.** The one attempt a half-open breaker lets through: the held retry in the lowest worker slot, else the next pair or event the machine takes.
+- **Held retry.** A retry whose wait is over but that a breaker keeps waiting. It records `retrying` again, with `held: true`, when it resumes.
 - **Goal.** A count of first-time deliveries of an event type at an external sink.
 - **Constraint.** A monotone count that loses the level once crossed, such as `noLoss` or `maxDeadLettered`.
 - **Settled.** Every finite source has emitted its count and no parcel is left on a belt or in a building. A level is won only when settled with every goal met, or at `maxTicks` with every goal met.
 - **Counterexample.** A layout that must lose, with the lesson it proves. `pack:check` always adds the bare map.
+- **Join.** A machine recipe that pairs an event it consumes with an event of a second type that has the same value in one field, and produces from the pair. Reconciliation is a join.
+- **Window.** Where a join's halves wait for their partners, beside the machine's workers. A half leaves the window when it pairs. It expires when its `within` ticks run out first.
 - **Telemetry.** The single ordered stream of facts about a run. Metrics, goals, hints, the HUD and traces all read it.
 - **Debrief.** A scenario's optional lesson, shown when the level is won.
 - **Reference time.** The ticks the scenario's reference solution takes. The game shows it beside the player's time.
-- **Shape.** What a kind does, one step finer than its archetype: producer, queue, topic, handler, router, external system or dead-letter queue. Derived from the kind, never declared. The map draws a building from it.
+- **Shape.** What a kind does, one step finer than its archetype: producer, queue, topic, partitioned queue, handler, router, external system or dead-letter queue. Derived from the kind, never declared. The map draws a building from it.
+- **Partition key.** The event field whose order matters, such as `accountId`, declared as `partitionKey` on the event type. Separate from the idempotency key, which names one business operation.
+- **Partition.** One of the `partitions` of a partitioned broker. An event's partition is a hash of its partition key value. Each partition belongs to one linked consumer, and that consumer gets its events in publish order.
+- **Co-partitioning.** Giving two event types the same partition key field, so a partitioned broker sends both halves of a join to the same consumer.
 - **Stalled.** A building that has work it cannot hand off, usually because its out side is full or has nothing linked.

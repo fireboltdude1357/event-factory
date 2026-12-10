@@ -37,20 +37,30 @@ export function App() {
   )
 }
 
-/** One pack's screens: its level list, a level, or the editor. `link` turns a screen into the fragment that names it. */
+/** One pack's screens: its level list, a level or its endless run, or the editor. `link` turns a screen into the fragment that names it. */
 function PackScreens({ shelved, route, link, onShelf }: { readonly shelved: Shelved; readonly route: Route; readonly link: (route: Route) => string; readonly onShelf?: () => void }) {
   if (Result.isFailure(shelved.loaded)) return <PackIssues error={shelved.loaded.failure} />
   const pack = shelved.loaded.success
   const source = sources.get(shelved.dir) ?? Option.none()
-  const open = (scenarioId: string) => go(link({ kind: "level", id: scenarioId }))
+  const open = (scenarioId: string, endless = false) => go(link({ kind: endless ? "endless" : "level", id: scenarioId }))
   const edit = (from: string | null) => go(link({ kind: "edit", from }))
   if (route.kind === "edit" && Option.isSome(source)) {
     const { from } = route
     return <Editor key={link(route)} source={source.value} pack={pack} from={from} onExit={() => open(from ?? "")} />
   }
-  const scenario = route.kind === "level" ? pack.scenarios.find((s) => s.id === route.id) : undefined
+  const scenario = route.kind === "edit" ? undefined : pack.scenarios.find((s) => s.id === route.id)
+  // Keyed by level only, so switching to the endless run and back keeps the session and its layout.
   return scenario ? (
-    <PlayLevel key={scenario.id} pack={pack} scenario={scenario} exitTo="levels" onExit={() => open("")} onOpen={open} onEdit={() => edit(scenario.id)} />
+    <PlayLevel
+      key={scenario.id}
+      pack={pack}
+      scenario={scenario}
+      endless={route.kind === "endless"}
+      exitTo="levels"
+      onExit={() => open("")}
+      onOpen={open}
+      onEdit={() => edit(scenario.id)}
+    />
   ) : (
     <LevelSelect pack={pack} link={link} onOpen={open} onEdit={() => edit(null)} onShelf={onShelf} />
   )

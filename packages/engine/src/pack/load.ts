@@ -12,6 +12,7 @@ import { hintTags } from "../sim/telemetry.js";
 import type { FieldType } from "./authoring.js";
 import {
   countPlaced,
+  fieldsAt,
   packBrand,
   type Constraint,
   type Disposal,
@@ -19,9 +20,11 @@ import {
   type EventType,
   type Facing,
   type Fault,
+  type Fields,
   type FieldValue,
   type Goal,
   type Hint,
+  type Join,
   type Kind,
   type MachineKind,
   type Pack,
@@ -109,7 +112,8 @@ const SourceSchema = Schema.Struct({
 const BrokerSchema = Schema.Struct({
   ...kindBase,
   archetype: Schema.Literal("broker"),
-  delivery: Schema.Literals(["competing", "fanout"]),
+  delivery: Schema.Literals(["competing", "fanout", "partitioned"]),
+  partitions: Schema.optionalKey(Schema.Number),
   capacity: Schema.Number,
   whenFull: Schema.Literals(["block", "drop"]),
 });
@@ -123,6 +127,7 @@ const MachineSchema = Schema.Struct({
     Schema.Struct({
       consume: Schema.String,
       where: Schema.optionalKey(WhereSchema),
+      join: Schema.optionalKey(Schema.Struct({ type: Schema.String, on: Schema.String, within: Schema.Number, expired: DisposalSchema })),
       ticks: Schema.Number,
       emit: Schema.Array(
         Schema.Union([
@@ -142,6 +147,7 @@ const MachineSchema = Schema.Struct({
     maxAttempts: Schema.Number,
     backoff: Schema.optionalKey(Schema.Union([Schema.Struct({ fixed: Schema.Number }), Schema.Struct({ doubling: Schema.Number })])),
     exhausted: DisposalSchema,
+    breaker: Schema.optionalKey(Schema.Struct({ opensAfter: Schema.Number, cooldown: Schema.Number })),
   }),
 });
 
@@ -180,9 +186,12 @@ const ScenarioSchema = Schema.Struct({
         where: Schema.optionalKey(WhereSchema),
         chance: Schema.optionalKey(Schema.Number),
         timing: Schema.Literals(["beforeEffect", "afterEffect"]),
+        during: Schema.optionalKey(Schema.Struct({ from: Schema.Number, until: Schema.Number })),
       }),
     ),
   ),
+  traffic: Schema.optionalKey(Schema.Struct({ every: Schema.Number, length: Schema.Number, factor: Schema.Number, growth: Schema.Number })),
+  endless: Schema.optionalKey(Schema.Boolean),
   goals: Schema.NonEmptyArray(Schema.Struct({ deliver: Schema.Number, type: Schema.optionalKey(Schema.String), at: Schema.optionalKey(Schema.String) })),
   constraints: Schema.optionalKey(
     Schema.Array(
@@ -191,7 +200,7 @@ const ScenarioSchema = Schema.Struct({
         Schema.Struct({ kind: Schema.Literal("noDuplicateEffects") }),
         Schema.Struct({ kind: Schema.Literal("maxDeadLettered"), n: Schema.Number }),
         Schema.Struct({ kind: Schema.Literal("maxLatency"), ticks: Schema.Number, type: Schema.optionalKey(Schema.String) }),
-        Schema.Struct({ kind: Schema.Literal("inOrder"), at: Schema.optionalKey(Schema.String) }),
+        Schema.Struct({ kind: Schema.Literal("inOrder"), at: Schema.optionalKey(Schema.String), per: Schema.optionalKey(Schema.Literals(["source", "partitionKey"])) }),
       ]),
     ),
   ),
@@ -225,7 +234,9 @@ export const PackDeclSchema = Schema.Struct({
         doc: Schema.String,
         fields: Schema.Record(Schema.String, FieldTypeSchema),
         key: Schema.optionalKey(Schema.Array(Schema.String)),
+        partitionKey: Schema.optionalKey(Schema.String),
         version: Schema.optionalKey(Schema.Number),
+        versions: Schema.optionalKey(Schema.Record(Schema.String, Schema.Record(Schema.String, FieldTypeSchema))),
         color: Schema.optionalKey(Schema.TemplateLiteral(["#", Schema.String])),
       }),
     ),
@@ -316,12 +327,58 @@ function resolveEvents(decl: PackSource, report: Report): ReadonlyMap<EventTypeI
     (e.key ?? []).forEach((field, k) => {
       if (!fields.has(field)) report(`${path}.key[${k}]`, `${name} has no field "${field}"`);
     });
+    if (e.partitionKey !== undefined && !fields.has(e.partitionKey)) report(`${path}.partitionKey`, `${name} has no field "${e.partitionKey}"`);
+    if (e.versions !== undefined && (e.key ?? []).length === 0) report(`${path}.key`, `${name} declares versions, so it needs a key; an upcast keeps its input's idempotency key only through the key fields`);
+    const version = e.version ?? 1;
     if (e.version !== undefined) integer(report, `${path}.version`, e.version, 1);
     checkColor(report, `${path}.color`, e.color);
     const id = EventTypeId(name);
-    events.set(id, { id, doc: e.doc, version: e.version ?? 1, fields, key: e.key ?? [], color: e.color ?? palette[i % palette.length] ?? "#888888" });
+    const everyVersion = [...(e.key ?? []).map((field) => ({ field, role: "key" })), ...(e.partitionKey === undefined ? [] : [{ field: e.partitionKey, role: "partition key" }])];
+    const { versions, anyVersionFields } = resolveVersions(name, path, version, fields, e.versions ?? {}, everyVersion, report);
+    events.set(id, { id, doc: e.doc, version, fields, versions, anyVersionFields, key: e.key ?? [], partitionKey: e.partitionKey ?? null, color: e.color ?? palette[i % palette.length] ?? "#888888" });
   });
   return events;
+}
+
+/**
+ * Older versions are full field sets below the current version. A field keeps
+ * one type across versions, and every key and partition key field exists in
+ * every version, so an old event dedupes and partitions like the new one.
+ */
+function resolveVersions(
+  name: string,
+  path: string,
+  current: number,
+  fields: Fields,
+  older: { readonly [version: string]: { readonly [field: string]: FieldType } },
+  everyVersion: readonly { readonly field: string; readonly role: string }[],
+  report: Report,
+): Pick<EventType, "versions" | "anyVersionFields"> {
+  const anyVersionFields = new Map(fields);
+  const firstSeenIn = new Map([...fields.keys()].map((field) => [field, current]));
+  const versions = new Map<number, Fields>();
+  for (const [label, declared] of Object.entries(older)) {
+    const vp = `${path}.versions.${label}`;
+    const version = Number(label);
+    // One spelling per number, so "01" cannot overwrite "1".
+    if (String(version) !== label || !Number.isInteger(version) || version < 1 || version >= current) {
+      report(vp, `version ${label} must be a whole number from 1 to ${current - 1}, below the current version ${current}`);
+      continue;
+    }
+    const set = new Map(Object.entries(declared));
+    for (const { field, role } of everyVersion) if (!set.has(field)) report(vp, `missing ${role} field "${field}"; every version needs the ${role}`);
+    for (const [field, type] of set) {
+      const seen = anyVersionFields.get(field);
+      if (seen === undefined) {
+        anyVersionFields.set(field, type);
+        firstSeenIn.set(field, version);
+      } else if (!sameType(seen, type))
+        report(`${vp}.${field}`, `"${field}" is ${describeType(type)} here but ${describeType(seen)} in ${name} v${firstSeenIn.get(field)}; a field keeps one type across versions`);
+    }
+    versions.set(version, set);
+  }
+  versions.set(current, fields);
+  return { versions: new Map([...versions].sort(([a], [b]) => a - b)), anyVersionFields };
 }
 
 // Ids are built into idempotency keys (`Kind#...`, `/Kind.recipe.emit`, `Type:value`), so they exclude the separators next to them.
@@ -335,7 +392,7 @@ function eventAt(events: ReadonlyMap<EventTypeId, EventType>, report: Report, pa
 }
 
 /** `fields` null means the event is unknown (already reported) or unnamed, so field checks are skipped. */
-function predicate(report: Report, path: string, where: WhereSource, fields: ReadonlyMap<string, FieldType> | null, eventName: string): Predicate {
+function predicate(report: Report, path: string, where: WhereSource, fields: Fields | null, eventName: string): Predicate {
   if ("version" in where) {
     integer(report, `${path}.version`, where.version, 1);
     return { kind: "version", version: where.version };
@@ -388,10 +445,14 @@ function resolveKinds(decl: PackSource, events: ReadonlyMap<EventTypeId, EventTy
             if (payload.weight !== undefined && !(payload.weight > 0)) report(`${pp}.weight`, `must be > 0, got ${payload.weight}`);
             if (payload.version !== undefined) integer(report, `${pp}.version`, payload.version, 1);
             if (event !== undefined) {
-              for (const field of event.fields.keys()) if (!Object.hasOwn(payload.values, field)) report(`${pp}.values`, `missing field "${field}"`);
+              // A payload stamped with an older version supplies exactly that version's fields.
+              const version = payload.version ?? event.version;
+              const fields = fieldsAt(event, version);
+              const named = version === event.version ? stream.type : `${stream.type} v${version}`;
+              for (const field of fields.keys()) if (!Object.hasOwn(payload.values, field)) report(`${pp}.values`, `missing field "${field}"${version === event.version ? "" : ` of ${named}`}`);
               for (const [field, value] of Object.entries(payload.values)) {
-                const type = event.fields.get(field);
-                if (type === undefined) report(`${pp}.values.${field}`, `${stream.type} has no field "${field}"`);
+                const type = fields.get(field);
+                if (type === undefined) report(`${pp}.values.${field}`, `${named} has no field "${field}"`);
                 else if (typeof value === "object" ? type !== "string" : !fits(type, value))
                   report(`${pp}.values.${field}`, `${typeof value === "object" ? "a seq template" : JSON.stringify(value)} is not ${describeType(type)}`);
               }
@@ -405,10 +466,19 @@ function resolveKinds(decl: PackSource, events: ReadonlyMap<EventTypeId, EventTy
         kinds.set(base.id, { ...base, archetype: "source", emits, whenBlocked: k.whenBlocked });
         break;
       }
-      case "broker":
+      case "broker": {
         integer(report, `${path}.capacity`, k.capacity, 1);
-        kinds.set(base.id, { ...base, archetype: "broker", delivery: k.delivery, capacity: k.capacity, whenFull: k.whenFull });
+        const common = { ...base, archetype: "broker", capacity: k.capacity, whenFull: k.whenFull } as const;
+        if (k.delivery === "partitioned") {
+          if (k.partitions === undefined) report(`${path}.partitions`, `delivery "partitioned" needs partitions`);
+          else integer(report, `${path}.partitions`, k.partitions, 1);
+          kinds.set(base.id, { ...common, delivery: "partitioned", partitions: k.partitions ?? 1 });
+        } else {
+          if (k.partitions !== undefined) report(`${path}.partitions`, `only delivery "partitioned" has partitions`);
+          kinds.set(base.id, { ...common, delivery: k.delivery });
+        }
         break;
+      }
       case "machine":
         kinds.set(base.id, resolveMachine(base, k, path, events, report));
         break;
@@ -451,20 +521,41 @@ function resolveMachine(
     const rp = `${path}.recipes[${i}]`;
     const consumed = eventAt(events, report, `${rp}.consume`, r.consume);
     integer(report, `${rp}.ticks`, r.ticks, 0);
+    const join = r.join === undefined ? null : resolveJoin(r.join, `${rp}.join`, r.consume, consumed, events, disposal, report);
+    if (join !== null && r.where !== undefined) report(`${rp}.where`, "a join recipe cannot have a where: it pairs every event of both types");
+    // A join copies from the consumed event, and from the joined one for fields the consumed event lacks.
+    // Either may be any version: an old consumer may copy a field only an older version has, and the machine checks each event's own version at run time.
+    // So the joined type also supplies a field whenever some version of the consumed type lacks it, and each source must match the product.
+    const joinedType = join === null ? undefined : events.get(join.type);
+    const sourcesOf = (field: string): readonly { readonly name: string; readonly type: FieldType }[] => {
+      const own = consumed?.anyVersionFields.get(field);
+      const other = joinedType?.anyVersionFields.get(field);
+      const ownInEvery = consumed !== undefined && [...consumed.versions.values()].every((fields) => fields.has(field));
+      return [
+        ...(own === undefined ? [] : [{ name: r.consume, type: own }]),
+        ...(other === undefined || join === null || ownInEvery ? [] : [{ name: join.type, type: other }]),
+      ];
+    };
     const emit = r.emit.map((e, j): Emit => {
       const ep = `${rp}.emit[${j}]`;
-      if ("forward" in e) return { kind: "forward", port: portAt(`${ep}.forward`, e.forward) };
+      if ("forward" in e) {
+        if (join !== null) report(`${ep}.forward`, "a join recipe only produces: it has two inputs, so there is no one event to forward");
+        return { kind: "forward", port: portAt(`${ep}.forward`, e.forward) };
+      }
       const port = portAt(`${ep}.port`, e.port);
       const produced = eventAt(events, report, `${ep}.produce`, e.produce);
       const copy = e.copy ?? [];
       const set = definedEntries(e.set ?? {});
       if (produced !== undefined && consumed !== undefined) {
+        const sources = join === null ? r.consume : `${r.consume} or ${join.type}`;
         copy.forEach((field, c) => {
-          const from = consumed.fields.get(field);
+          const from = sourcesOf(field);
           const to = produced.fields.get(field);
-          if (from === undefined) report(`${ep}.copy[${c}]`, `${r.consume} has no field "${field}"`);
+          if (from.length === 0) report(`${ep}.copy[${c}]`, `${sources} has no field "${field}"`);
           else if (to === undefined) report(`${ep}.copy[${c}]`, `${e.produce} has no field "${field}"`);
-          else if (!sameType(from, to)) report(`${ep}.copy[${c}]`, `"${field}" is ${describeType(from)} on ${r.consume} but ${describeType(to)} on ${e.produce}`);
+          else
+            for (const source of from)
+              if (!sameType(source.type, to)) report(`${ep}.copy[${c}]`, `"${field}" is ${describeType(source.type)} on ${source.name} but ${describeType(to)} on ${e.produce}`);
         });
         for (const [field, value] of Object.entries(set)) {
           const type = produced.fields.get(field);
@@ -476,9 +567,20 @@ function resolveMachine(
       }
       return { kind: "produce", port, type: EventTypeId(e.produce), copy, set };
     });
-    const where = r.where === undefined ? null : predicate(report, `${rp}.where`, r.where, consumed?.fields ?? null, r.consume);
-    return { index: i, consume: EventTypeId(r.consume), where, ticks: r.ticks, emit };
+    const where = r.where === undefined ? null : predicate(report, `${rp}.where`, r.where, consumed?.anyVersionFields ?? null, r.consume);
+    return { index: i, consume: EventTypeId(r.consume), where, join, ticks: r.ticks, emit };
   });
+  // The first matching recipe takes an event, and a join takes every event of both its types.
+  // A join behind a recipe that takes every event of one of its types never pairs, and a recipe behind a join that takes its type never runs.
+  for (const r of recipes) {
+    for (const type of r.join === null ? [r.consume] : [r.consume, r.join.type]) {
+      const first = recipes
+        .slice(0, r.index)
+        .find((e) => (r.join !== null || e.join !== null) && (e.join?.type === type || (e.consume === type && e.where === null)));
+      if (first !== undefined)
+        report(`${path}.recipes[${r.index}]`, `recipes[${first.index}] takes every ${type} first, so this ${r.join === null ? "recipe never runs" : "join never gets one"}`);
+    }
+  }
 
   const f = k.failures;
   integer(report, `${path}.failures.maxAttempts`, f.maxAttempts, 1);
@@ -489,6 +591,15 @@ function resolveMachine(
         ? { kind: "fixed" as const, ticks: f.backoff.fixed }
         : { kind: "doubling" as const, ticks: f.backoff.doubling };
   integer(report, `${path}.failures.backoff`, backoff.ticks, 0);
+  if (f.breaker !== undefined) {
+    integer(report, `${path}.failures.breaker.opensAfter`, f.breaker.opensAfter, 1);
+    integer(report, `${path}.failures.breaker.cooldown`, f.breaker.cooldown, 1);
+    if (f.breaker.opensAfter >= f.maxAttempts)
+      report(
+        `${path}.failures.breaker.opensAfter`,
+        `must be below maxAttempts (${f.maxAttempts}), so an event whose attempts fail in a row opens the breaker before it runs out of attempts`,
+      );
+  }
 
   return {
     ...base,
@@ -497,8 +608,37 @@ function resolveMachine(
     workers: k.workers,
     recipes,
     unmatched: k.unmatched === "refuse" ? { kind: "refuse" } : disposal(`${path}.unmatched`, k.unmatched),
-    failures: { maxAttempts: f.maxAttempts, backoff, exhausted: disposal(`${path}.failures.exhausted`, f.exhausted) },
+    failures: { maxAttempts: f.maxAttempts, backoff, exhausted: disposal(`${path}.failures.exhausted`, f.exhausted), breaker: f.breaker ?? null },
   };
+}
+
+type JoinSource = NonNullable<MachineSource["recipes"][number]["join"]>;
+
+function resolveJoin(
+  j: JoinSource,
+  path: string,
+  consumeName: string,
+  consumed: EventType | undefined,
+  events: ReadonlyMap<EventTypeId, EventType>,
+  disposal: (at: string, d: "drop" | { readonly route: string }) => Disposal,
+  report: Report,
+): Join {
+  const joined = eventAt(events, report, `${path}.type`, j.type);
+  if (j.type === consumeName) report(`${path}.type`, `a join pairs two different event types; "${j.type}" is also what the recipe consumes`);
+  const mine = consumed?.fields.get(j.on);
+  const theirs = joined?.fields.get(j.on);
+  if (consumed !== undefined && mine === undefined) report(`${path}.on`, `${consumeName} has no field "${j.on}"`);
+  if (joined !== undefined && theirs === undefined) report(`${path}.on`, `${j.type} has no field "${j.on}"`);
+  if (mine !== undefined && theirs !== undefined && !sameType(mine, theirs))
+    report(`${path}.on`, `"${j.on}" is ${describeType(mine)} on ${consumeName} but ${describeType(theirs)} on ${j.type}`);
+  // A half reads its join value from its own version, so an old version without the field could never pair.
+  for (const [name, type] of [[consumeName, consumed], [j.type, joined]] as const) {
+    if (type === undefined || !type.fields.has(j.on)) continue;
+    for (const [version, fields] of type.versions)
+      if (!fields.has(j.on)) report(`${path}.on`, `${name} v${version} has no field "${j.on}"; every version of a joined type needs the join field`);
+  }
+  integer(report, `${path}.within`, j.within, 1);
+  return { type: EventTypeId(j.type), on: j.on, within: j.within, expired: disposal(`${path}.expired`, j.expired) };
 }
 
 function resolveScenario(
@@ -623,14 +763,39 @@ function resolveScenario(
     const event = f.event === undefined ? undefined : eventAt(events, report, `${fp}.event`, f.event);
     if (f.where !== undefined && f.event === undefined) report(`${fp}.where`, "a where needs `event` to name the event type it reads");
     if (f.chance !== undefined) probability(report, `${fp}.chance`, f.chance);
+    if (f.during !== undefined) {
+      integer(report, `${fp}.during.from`, f.during.from, 0);
+      integer(report, `${fp}.during.until`, f.during.until, 0);
+      if (f.during.until <= f.during.from) report(`${fp}.during.until`, `must be after from (${f.during.from}), got ${f.during.until}: the window runs from \`from\` up to, not including, \`until\``);
+    }
     return {
       kinds: kindIds,
       event: f.event === undefined ? "any" : EventTypeId(f.event),
-      where: f.where === undefined ? null : predicate(report, `${fp}.where`, f.where, event?.fields ?? null, f.event ?? ""),
+      where: f.where === undefined ? null : predicate(report, `${fp}.where`, f.where, event?.anyVersionFields ?? null, f.event ?? ""),
       chance: f.chance ?? 1,
       timing: f.timing,
+      during: f.during ?? null,
     };
   });
+
+  const traffic = s.traffic ?? null;
+  if (traffic !== null) {
+    const tp = `${path}.traffic`;
+    integer(report, `${tp}.every`, traffic.every, 2);
+    integer(report, `${tp}.length`, traffic.length, 1);
+    if (traffic.length >= traffic.every) report(`${tp}.length`, `must be less than every (${traffic.every}), got ${traffic.length}: each spike ends before the next one starts`);
+    if (!(traffic.factor >= 1 && Number.isFinite(traffic.factor))) report(`${tp}.factor`, `must be a number >= 1, got ${traffic.factor}: sources emit this many times as often in the first spike`);
+    if (!(traffic.growth >= 0 && Number.isFinite(traffic.growth))) report(`${tp}.growth`, `must be a number >= 0, got ${traffic.growth}: each later spike adds this to the factor`);
+  }
+  // A finite source would settle the factory and end an endless run early.
+  if (s.endless === true) {
+    const placeable = [...preplaced.flatMap((p) => (p.build.kind === "building" ? [p.build.id] : [])), ...unlocked];
+    for (const id of new Set(placeable)) {
+      const kind = id === "belt" ? undefined : kinds.get(id);
+      if (kind?.archetype === "source" && kind.emits.some((e) => e.count !== "endless"))
+        report(`${path}.endless`, `"${kind.id}" has a stream with a count; an endless level's sources omit count so they never run out`);
+    }
+  }
 
   const [firstGoal, ...restGoals] = s.goals.map((g, i): Goal => {
     integer(report, `${path}.goals[${i}].deliver`, g.deliver, 1);
@@ -650,7 +815,7 @@ function resolveScenario(
         integer(report, `${cp}.ticks`, c.ticks, 1);
         return { kind: c.kind, ticks: c.ticks, type: eventOrAny(`${cp}.type`, c.type) };
       case "inOrder":
-        return { kind: c.kind, at: externalSinkAt(`${cp}.at`, c.at) };
+        return { kind: c.kind, at: externalSinkAt(`${cp}.at`, c.at), per: c.per ?? "source" };
     }
   });
 
@@ -678,6 +843,8 @@ function resolveScenario(
     unlocked,
     budget,
     faults,
+    traffic,
+    endless: s.endless ?? false,
     goals: firstGoal === undefined ? [{ deliver: 1, type: "any", at: "anyExternal" }] : [firstGoal, ...restGoals],
     constraints,
     hints,

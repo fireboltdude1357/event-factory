@@ -17,10 +17,10 @@ What the map shows while a level runs and when it ends. Every animation comes fr
 
 ## Driving it with Playwright
 
-Preconditions: a level open with `Show solution` loaded.
+Preconditions: the first level open with nothing placed.
 
-- **Running.** Click `Play`. `canvas[data-cell]`'s `data-paints` rises by more than 20 in a second.
-- **Idle.** Click `Pause`, move the pointer off the map and wait 2 seconds. `data-paints` must not change over the next 2 seconds.
+- **Running.** On the first level's empty map, click `Play`. The example pack's source waits for a belt, so ticks run with no effects. Over 3 seconds, `canvas[data-cell]`'s `data-paints` rises by at least 90% of the page's `requestAnimationFrame` callbacks, with at least 3 callbacks. A loaded machine runs a few frames a second and still paints each one. A map that paints only when the session changes paints about 10 times a second against 60 frames, and a frozen map paints none.
+- **Idle.** Click `Show solution`, then `Play`, and after 1.5 seconds `Pause`. Move the pointer off the map and wait 2 seconds. `data-paints` must not change over the next 2 seconds.
 - **Look.** Screenshot `When payments fail` at `1×` about 5 to 7 seconds in, and any level half a second after it ends.
 - **Script.** `drive.mjs --flow idle`. `--flow levels` takes the mid-run and ending screenshots.
 

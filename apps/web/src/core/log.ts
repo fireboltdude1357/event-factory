@@ -26,6 +26,7 @@ const dropWords: Record<DropReason, string> = {
   noSubscribers: "no subscriber was linked",
   unmatched: "no recipe matched it",
   exhausted: "its retries ran out",
+  expired: "its partner never came",
   removed: "what held it was removed",
 }
 
@@ -63,6 +64,7 @@ export function useEventLog(level: LevelController): readonly LogLine[] {
       }
       const fresh: LogLine[] = []
       for (const t of records) {
+        if (!session.shows(t)) continue
         const line = describe(t, nameOf, ofEvent)
         if (line) fresh.push({ ...line, id: ids.current++, tick: t.tick })
       }
@@ -98,10 +100,15 @@ function describe(t: Telemetry, nameOf: (entity: EntityId) => string, ofEvent: (
         who: nameOf(t.entity),
         verb: "failed on",
         event: ofEvent(t.event),
-        tail: `attempt ${t.attempt}, ${t.timing === "beforeEffect" ? "before its effect" : "after its effect ran"}`,
+        tail:
+          t.reason === "schema"
+            ? `its version has no "${t.field}"; no retry`
+            : `attempt ${t.attempt}, ${t.timing === "beforeEffect" ? "before its effect" : "after its effect ran"}`,
       }
     case "retrying":
-      return { tone: "warn", who: nameOf(t.entity), verb: "will retry", event: ofEvent(t.event), tail: `at tick ${t.at}` }
+      return t.held
+        ? { tone: "info", who: nameOf(t.entity), verb: "resumed", event: ofEvent(t.event), tail: "after its breaker held it" }
+        : { tone: "warn", who: nameOf(t.entity), verb: "will retry", event: ofEvent(t.event), tail: `at tick ${t.at}` }
     case "deadLettered":
       return { tone: "warn", who: nameOf(t.entity), verb: "parked", event: ofEvent(t.event), tail: "dead-lettered" }
     case "dropped":
@@ -112,6 +119,16 @@ function describe(t: Telemetry, nameOf: (entity: EntityId) => string, ofEvent: (
       return { tone: "info", who: nameOf(t.entity), verb: "skipped a duplicate", event: ofEvent(t.event), tail: "" }
     case "outOfOrder":
       return { tone: "warn", who: nameOf(t.entity), verb: "saw", event: ofEvent(t.event), tail: "out of order" }
+    case "keyOutOfOrder":
+      return { tone: "warn", who: nameOf(t.entity), verb: "saw", event: ofEvent(t.event), tail: "out of order for its key" }
+    case "joined":
+      return { tone: "info", who: nameOf(t.entity), verb: "matched", event: ofEvent(t.event), tail: "with its partner" }
+    case "expired":
+      return { tone: "warn", who: nameOf(t.entity), verb: "gave up on", event: ofEvent(t.event), tail: "its window ran out" }
+    case "breakerOpened":
+      return { tone: "bad", who: nameOf(t.entity), verb: "opened its breaker on", event: ofEvent(t.event), tail: "holding work for its cooldown" }
+    case "breakerClosed":
+      return { tone: "ok", who: nameOf(t.entity), verb: "closed its breaker on", event: ofEvent(t.event), tail: "the probe got through" }
     case "stalled":
       return { tone: "warn", who: nameOf(t.entity), verb: "stalled", event: null, tail: "nowhere to hand off" }
     case "unstalled":

@@ -9,6 +9,12 @@ describe("routes", () => {
     for (const id of ["edit", "edit/x", ":edit", ":edit/x"]) expect(roundTrip({ kind: "level", id })).toEqual({ kind: "level", id })
   })
 
+  it("opens a level's endless run, whatever the level's id", () => {
+    for (const id of ["sale-day", "endless", "a/endless", ":edit"]) expect(roundTrip({ kind: "endless", id })).toEqual({ kind: "endless", id })
+    expect(parseRoute("#/sale-day/endless")).toEqual({ kind: "endless", id: "sale-day" })
+    expect(parseRoute("#/endless")).toEqual({ kind: "level", id: "endless" })
+  })
+
   it("opens the editor on a new level or a copy of any level", () => {
     expect(roundTrip({ kind: "edit", from: null })).toEqual({ kind: "edit", from: null })
     for (const from of ["hello-event", "edit", "a/b"]) expect(roundTrip({ kind: "edit", from })).toEqual({ kind: "edit", from })
@@ -17,7 +23,7 @@ describe("routes", () => {
 
 describe("shelf routes", () => {
   it("carries the pack id in front of every screen of that pack", () => {
-    const screens: Route[] = [{ kind: "level", id: "" }, { kind: "level", id: "a/b" }, { kind: "edit", from: null }, { kind: "edit", from: ":edit" }]
+    const screens: Route[] = [{ kind: "level", id: "" }, { kind: "level", id: "a/b" }, { kind: "endless", id: "a/b" }, { kind: "edit", from: null }, { kind: "edit", from: ":edit" }]
     for (const pack of ["order-processing", "a/b", ":edit"]) for (const route of screens) expect(shelfRoundTrip({ pack, route })).toEqual({ pack, route })
   })
 
@@ -26,5 +32,6 @@ describe("shelf routes", () => {
     expect(parseShelfRoute("#/")).toEqual({ pack: "", route: { kind: "level", id: "" } })
     expect(parseShelfRoute("#/x")).toEqual({ pack: "x", route: { kind: "level", id: "" } })
     expect(parseShelfRoute("#/%E0/y")).toEqual({ pack: "", route: { kind: "level", id: "y" } })
+    expect(parseShelfRoute("#/order-processing/sale-day/endless")).toEqual({ pack: "order-processing", route: { kind: "endless", id: "sale-day" } })
   })
 })

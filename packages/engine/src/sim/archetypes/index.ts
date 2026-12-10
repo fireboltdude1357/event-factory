@@ -12,7 +12,7 @@
 import type { EntityId, EventId, Tick } from "../../ids.js";
 import type { Kind, OutSide, Pack, Predicate, Scenario } from "../../pack/model.js";
 import type { EventDraft, EventLog, EventRecord, Parcel } from "../event-log.js";
-import type { DropReason } from "../telemetry.js";
+import type { DropReason, FailCause } from "../telemetry.js";
 import { broker } from "./broker.js";
 import { machine } from "./machine.js";
 import { sink } from "./sink.js";
@@ -41,9 +41,18 @@ export type Intent =
   /** The parcel's work is done and its event lives on in what it produced. */
   | { readonly kind: "consume"; readonly parcel: Parcel }
   | { readonly kind: "deliver"; readonly parcel: Parcel; readonly outcome: "delivered" | "duplicateApplied" | "duplicateIgnored" | "deadLettered" }
-  | { readonly kind: "outOfOrder"; readonly parcel: Parcel; readonly expectedAfter: number; readonly seq: number }
-  | { readonly kind: "fail"; readonly parcel: Parcel; readonly attempt: number; readonly timing: "beforeEffect" | "afterEffect" }
-  | { readonly kind: "retry"; readonly parcel: Parcel; readonly attempt: number; readonly at: Tick };
+  /** `per` names the watermark the arrival fell behind: the source's, or the source's for one partition key value. */
+  | { readonly kind: "outOfOrder"; readonly per: "source" | "partitionKey"; readonly parcel: Parcel; readonly expectedAfter: number; readonly seq: number }
+  /** `partner` is a join's second half, which shares the attempt. Null outside a join. */
+  | { readonly kind: "fail"; readonly parcel: Parcel; readonly partner: Parcel | null; readonly attempt: number; readonly cause: FailCause }
+  /** `held` marks a retry a breaker kept waiting; `at` is then the tick it really resumed. */
+  | { readonly kind: "retry"; readonly parcel: Parcel; readonly partner: Parcel | null; readonly attempt: number; readonly at: Tick; readonly held: boolean }
+  /** Two join halves met. `parcel` is the consumed half. */
+  | { readonly kind: "joined"; readonly parcel: Parcel; readonly partner: Parcel }
+  /** A join half's window ran out. A drop or a send follows it. */
+  | { readonly kind: "expired"; readonly parcel: Parcel }
+  /** A breaker opened or closed on the result of `parcel`'s attempt. */
+  | { readonly kind: "breakerOpened" | "breakerClosed"; readonly parcel: Parcel };
 
 export type Accepted<S> =
   | { readonly kind: "take"; readonly state: S }

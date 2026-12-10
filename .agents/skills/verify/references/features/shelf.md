@@ -27,6 +27,7 @@ Preconditions: a server spawned without `--env EVENT_FACTORY_PACK`, Doctor passe
 - **Progress.** Write `{ "<scenarioId>": { "best": 99 } }` to `localStorage["event-factory:progress:<packId>"]` and reload. That card reads `1 of M complete` and the others `0 of M complete`.
 - **Fallback.** `#/no-such-pack/no-such-level` shows the cards. `#/<packId>/no-such-level` shows that pack's level list.
 - **Play.** From two different cards, open the first level, click `Show solution`, `Play`, `8×`, and wait for `Level complete`. The hash is `#/<packId>/<scenarioId>`. `Edit a copy` opens `#/<packId>/:edit/<scenarioId>`.
+- **Endless.** Open the `order-processing` card (`li[data-pack="order-processing"]`), click `a[data-endless="sale-day"]`, then `Show solution` and `Play`. The hash is `#/order-processing/sale-day/endless` and the HUD labels `[data-ticks]` `survived`. Skipped, and failed, when no `order-processing` card opens.
 - **New tab.** Ctrl-click or Cmd-click a card's link (`modifiers: ["ControlOrMeta"]`). The context opens a page at `#/<packId>` and the shelf's own hash stays empty.
 - **Pack switch.** After a win in the second pack, set the hash to the first pack's level of the same id. The level opens fresh: `Restart` is disabled and no outcome heading shows. Packs with no shared level id skip this check.
 - **Script.** `drive.mjs --flow shelf`. It runs at 1280x800 and 390x844 and needs at least two packs that load.
