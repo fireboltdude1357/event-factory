@@ -88,6 +88,20 @@ const emittedTicks = (scenario: Level): number[] => {
 
 const within = (ticks: readonly number[], from: number, until: number) => ticks.filter((t) => t >= from && t < until).length;
 
+/** Plays an endless run of a spiky, noLoss level on a fake clock until it ends. `between` runs after each frame, given the frame's time. */
+const endlessRun = (extra: Partial<Level>, between: (session: ReturnType<typeof createSession>, now: number) => void = () => {}) => {
+  const { p, s } = loaded(level({ every: 100, length: 30, factor: 1.5, growth: 1 }, { endless: true, constraints: [{ kind: "noLoss" }], ...extra }));
+  // Each call is one animation frame 100 ms after the last.
+  const clock: { frame: ((now: number) => void) | null } = { frame: null };
+  const session = createSession(p, s.id, { endless: true, frames: (onFrame) => ((clock.frame = onFrame), () => (clock.frame = null)) });
+  session.play();
+  for (let now = 0; clock.frame !== null && now < 1e6; now += 100) {
+    clock.frame(now);
+    between(session, now);
+  }
+  return { session };
+};
+
 describe("traffic spikes", () => {
   const spikes: Traffic = { every: 100, length: 40, factor: 2, growth: 1 };
 
@@ -146,12 +160,7 @@ describe("traffic spikes", () => {
   });
 
   it("an endless run goes past maxTicks, marks the tick it passed, and ends when a rule breaks", () => {
-    const { p, s } = loaded(level({ every: 100, length: 30, factor: 1.5, growth: 1 }, { endless: true, maxTicks: 150, constraints: [{ kind: "noLoss" }] }));
-    // A fake clock: each call is one animation frame 100 ms after the last.
-    const clock: { frame: ((now: number) => void) | null } = { frame: null };
-    const session = createSession(p, s.id, { endless: true, frames: (onFrame) => ((clock.frame = onFrame), () => (clock.frame = null)) });
-    session.play();
-    for (let now = 0; clock.frame !== null && now < 1e6; now += 100) clock.frame(now);
+    const { session } = endlessRun({ maxTicks: 150 });
     const snapshot = session.getSnapshot();
     expect(snapshot.endless).toBe(true);
     expect(snapshot.status.kind).toBe("finished");
@@ -163,6 +172,14 @@ describe("traffic spikes", () => {
     // Back to the level: tick 0, no time passed yet.
     session.setEndless(false);
     expect(session.getSnapshot()).toMatchObject({ endless: false, passedAt: null });
+  });
+
+  it("an endless run short of a goal at maxTicks does not pass the level when it meets the goal later", () => {
+    const { session } = endlessRun({ maxTicks: 50 });
+    const snapshot = session.getSnapshot();
+    expect(snapshot.status.kind).toBe("finished");
+    expect(snapshot.goals.every((g) => g.met)).toBe(true);
+    expect(snapshot.passedAt).toBeNull();
   });
 });
 

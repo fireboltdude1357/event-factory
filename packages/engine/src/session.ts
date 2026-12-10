@@ -342,7 +342,8 @@ export function createSession(pack: Pack, scenarioId: ScenarioId, options: Sessi
   const advance = (ticks: number) => {
     for (let i = 0; i < ticks && sim.status.kind === "running"; i++) {
       publish(sim.step());
-      if (endless && passedAt === null && sim.tick >= scenario.maxTicks && sim.status.kind === "running" && sim.status.goals.every((g) => g.met)) passedAt = sim.tick;
+      // Only the deadline tick counts. A run short of a goal there has lost the level, as a normal run would.
+      if (endless && passedAt === null && sim.tick === scenario.maxTicks && sim.status.kind === "running" && sim.status.goals.every((g) => g.met)) passedAt = sim.tick;
     }
     if (sim.status.kind === "finished") halt();
   };
