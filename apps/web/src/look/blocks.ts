@@ -206,16 +206,17 @@ function motif(ctx: CanvasRenderingContext2D, c: number, s: number, look: Face, 
     case "partitioned": {
       // One lane per partition (four at most). A lane fills with its share of the buffer, and its arrow points at
       // the consumer that owns it, so linking a consumer visibly swings lanes over. A lane nobody owns is hollow.
-      stickerY = -s * 0.2
+      stickerY = -s * 0.22
       const lanes = live?.partitions ?? [null, null, null].map(() => ({ owner: null, held: 0 }))
       const shown = lanes.slice(0, 4)
       const total = lanes.reduce((n, l) => n + l.held, 0)
-      const w = s * 0.6
-      const gap = s * 0.025
-      const h = Math.min(s * 0.1, (s * 0.4 - gap * (shown.length - 1)) / shown.length)
-      const top = s * 0.36 - shown.length * h - (shown.length - 1) * gap
+      const w = s * 0.52
+      const gap = s * 0.03
+      const h = Math.min(s * 0.11, (s * 0.44 - gap * (shown.length - 1)) / shown.length)
+      const top = s * 0.38 - shown.length * h - (shown.length - 1) * gap
+      const x = -w / 2 - s * 0.1
+      const arrow = Math.max(h * 0.9, s * 0.075)
       shown.forEach((lane, i) => {
-        const x = -w / 2 - s * 0.05
         const y = top + i * (h + gap)
         ctx.beginPath()
         ctx.roundRect(x, y, w, h, h / 2)
@@ -236,9 +237,9 @@ function motif(ctx: CanvasRenderingContext2D, c: number, s: number, look: Face, 
         ctx.roundRect(x, y, w, h, h / 2)
         ctx.stroke()
         ctx.setLineDash([])
-        if (lane.owner !== null) arrowHead(ctx, w / 2 + s * 0.02, y + h / 2, angles[lane.owner], h * 0.75, white, true)
+        if (lane.owner !== null) arrowHead(ctx, x + w + arrow * 1.6, y + h / 2, angles[lane.owner], arrow, white, true)
       })
-      if (lanes.length > shown.length) pill(ctx, w / 2 + s * 0.05, top - h, s, `×${lanes.length}`, white, ink)
+      if (lanes.length > shown.length) pill(ctx, x + w, top - h, s, `×${lanes.length}`, white, ink)
       break
     }
     case "handler": {
