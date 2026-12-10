@@ -19,7 +19,7 @@ What the map shows while a level runs and when it ends. Every animation comes fr
 
 Preconditions: a level open with `Show solution` loaded.
 
-- **Running.** Click `Play`. `canvas[data-cell]`'s `data-paints` rises by more than 20 in a second.
+- **Running.** Click `Play`. `canvas[data-cell]`'s `data-paints` rises by at least 10 within 6 seconds. A loaded machine paints a few frames a second, and a frozen map paints none.
 - **Idle.** Click `Pause`, move the pointer off the map and wait 2 seconds. `data-paints` must not change over the next 2 seconds.
 - **Look.** Screenshot `When payments fail` at `1×` about 5 to 7 seconds in, and any level half a second after it ends.
 - **Script.** `drive.mjs --flow idle`. `--flow levels` takes the mid-run and ending screenshots.

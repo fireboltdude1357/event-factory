@@ -252,16 +252,23 @@ async function idleFlow() {
   await button(page, "Show solution").click()
   await button(page, "Play").click()
   await page.waitForTimeout(1500)
+  // A busy machine paints a few frames a second, and a frozen map paints none. Wait up to 6 s for 10,
+  // which ends before the level is won at tick 88.
   const a = await paints(page)
-  await page.waitForTimeout(1000)
-  const b = await paints(page)
+  const started = Date.now()
+  let b = a
+  while (b - a < 10 && Date.now() - started < 6000) {
+    await page.waitForTimeout(250)
+    b = await paints(page)
+  }
+  const playedMs = Date.now() - started
   await button(page, "Pause").click()
   await page.mouse.move(5, 5)
   await page.waitForTimeout(2000)
   const c = await paints(page)
   await page.waitForTimeout(2000)
   const d = await paints(page)
-  record("running-map-animates", b - a > 20, `${b - a} paints in one second of play`)
+  record("running-map-animates", b - a >= 10, `${b - a} paints in ${playedMs} ms of play`)
   record("paused-map-is-still", d === c, `${d - c} paints in two seconds paused`)
   await context.close()
 }
