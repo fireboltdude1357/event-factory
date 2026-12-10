@@ -222,6 +222,18 @@ const catalog = defineCatalog({
       failures: { maxAttempts: 1, exhausted: "drop" },
     },
 
+    PushSender: {
+      archetype: "machine",
+      title: "push sender",
+      doc: "Asks the push provider to wake the recipient's phone. It only sends a `MessageReady` whose recipient is offline. A recipient with the app open is already looking at the chat, so the push sender throws that message away and it is lost.",
+      glyph: "!",
+      outputs: { out: "front" },
+      workers: 1,
+      recipes: [{ consume: "MessageReady", where: { field: "presence", is: "offline" }, ticks: 1, emit: [{ forward: "out" }] }],
+      unmatched: "drop",
+      failures: { maxAttempts: 1, exhausted: "drop" },
+    },
+
     RecipientPhone: {
       archetype: "sink",
       title: "recipient's phone",
@@ -555,21 +567,24 @@ export default definePack({
       id: "push-when-offline",
       title: "Push only when offline",
       brief:
-        "Sometimes the recipient has the app closed. The live connection can only reach an open app. Send online messages down the live connection and offline ones to the push provider. Lose none.",
+        "Sometimes the recipient has the app closed. The live connection can only reach an open app, and the push sender only wakes a closed one. Send online messages down the live connection and offline ones to the push sender. Lose none.",
       debrief:
         "Presence decides the path. An open app gets the message live, and a closed one gets a push. Sending everything one way either loses the offline messages or pushes people who are already looking at the chat.",
       seed: 5,
       maxTicks: 500,
+      // The walls stop a stream from joining the phone's or the push provider's
+      // input past the live connection or the push sender.
       map: [
-        ".............",
+        ".........#...",
         ".G......~>P..",
-        ".............",
-        "..........N..",
+        ".........#...",
+        "........S>N..",
       ],
       legend: {
         G: { kind: "PresenceGateway", facing: "east" },
         "~": { kind: "LiveConnection", facing: "east" },
         P: { kind: "RecipientPhone", facing: "east" },
+        S: { kind: "PushSender", facing: "east" },
         N: { kind: "PushProvider", facing: "east" },
       },
       unlocked: ["belt", "DeliveryWorker", "PresenceRouter", "DeviceTopic"],
@@ -579,13 +594,16 @@ export default definePack({
         { deliver: 3, type: "MessageReady", at: "PushProvider" },
       ],
       constraints: [{ kind: "noLoss" }],
-      hints: [{ when: { on: "dropped" }, text: "The live connection dropped a message: the recipient was offline. Click the message and read `presence`." }],
+      hints: [
+        { when: { on: "dropped", kind: "LiveConnection" }, text: "The live connection dropped a message: the recipient was offline. Click the message and read `presence`." },
+        { when: { on: "dropped", kind: "PushSender" }, text: "The push sender threw a message away: the recipient had the app open. Click the message and read `presence`." },
+      ],
       solution: {
         map: [
           ".............",
           "..>W>R>>.....",
           ".....v.......",
-          ".....>>>>>...",
+          ".....>>>.....",
         ],
         legend: {
           W: { kind: "DeliveryWorker", facing: "east" },
@@ -604,26 +622,40 @@ export default definePack({
           legend: { W: { kind: "DeliveryWorker", facing: "east" } },
         },
         {
-          why: "Pushing every message means the open app never gets one live, so the phone's count falls short.",
+          why: "Pushing every message sends the push sender messages for an app that is open, and it throws them away.",
           map: [
             ".............",
             "..>W>v.......",
             ".....v.......",
-            ".....>>>>>...",
+            ".....>>>.....",
           ],
           legend: { W: { kind: "DeliveryWorker", facing: "east" } },
         },
         {
-          why: "A topic copies every message to both paths. The push provider gets them all, and the live connection still loses the offline ones.",
+          why: "A topic copies every message to both paths. The live connection loses the offline ones and the push sender throws away the online ones.",
           map: [
             ".............",
             "..>W>T>>.....",
             ".....v.......",
-            ".....>>>>>...",
+            ".....>>>.....",
           ],
           legend: {
             W: { kind: "DeliveryWorker", facing: "east" },
             T: { kind: "DeviceTopic", facing: "east" },
+          },
+        },
+        {
+          why: "A topic in front of the router pushes every message, so the push sender gets the ones the open app already shows live and throws them away.",
+          map: [
+            ".............",
+            "..>WT>R>.....",
+            "....v.v......",
+            "....>>>>.....",
+          ],
+          legend: {
+            W: { kind: "DeliveryWorker", facing: "east" },
+            T: { kind: "DeviceTopic", facing: "east" },
+            R: { kind: "PresenceRouter", facing: "east" },
           },
         },
       ],
