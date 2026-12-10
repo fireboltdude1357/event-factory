@@ -1,6 +1,6 @@
 # Event Factory v2
 
-Status: built and reviewed. Every PR waits on Tanner's merge disposition. Owner: the orchestrating agent in this branch's T3 thread. Started 2026-12-10.
+Status: shipped. All 12 PRs merged into `main` on 2026-12-10. Owner: the orchestrating agent in this branch's T3 thread. Started 2026-12-10.
 
 ## Goal
 
@@ -159,3 +159,4 @@ Each milestone lands as one PR. Its check is what must pass before the PR is fil
 | 2026-12-10 | D25. Settlement's nightly-file level accepts a second-pass reconciler as a correct answer | Feeding the short window's exceptions into the long one is a real matcher design, it is not the naive first try, and its total wait still covers the batch delay | PR #11 description | done |
 | 2026-12-10 | D26. The web line (#4, #13) and the engine line (#14) conflict in the app's routing and level screen, and `v2/integration` holds the one resolution | Endless runs live under the shelf's routes as `#/<pack>/<level>/endless`. `git rerere` recorded the resolution, so the second line to merge into `main` can reuse it | `v2/integration` merge commit and 6f34f92 | done |
 | 2026-12-10 | D27. The goal holds on `v2/integration` at 6f34f92 | `pnpm typecheck` passes. `pnpm test` passes 175 of 175, including the test that proves every level of every pack, requires a written counterexample per level and replays each layout from one seed. `pack:check` passes all 25 levels in five packs. The levels drive plays every level of the four new packs to Level complete, the shelf drive passes 22 of 22, and `--flow all` passes 56 of 56 | verify runs on `v2/integration` | done |
+| 2026-12-10 | D28. Merged in Tanner's order, with merge commits: the engine line (#3, #5, #6, #7, #9, then #8, #10, #11, #12, #14), then #4, then #13 | Merge commits keep each stacked PR's history, so every retargeted PR merged clean. #4 and #13 took `main` in first: #4 by a resolution for the editor plus endless mode, #13 by `v2/integration`'s. `main` then matched `v2/integration` except for this plan doc. On `main`, `pnpm test` passed 175 of 175, `pack:check` passed all 25 levels, and the shelf drive passed 22 of 22 | PRs #3 to #14, main f1dcdcc | done |
