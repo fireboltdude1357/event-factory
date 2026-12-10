@@ -436,6 +436,17 @@ export interface ScenarioDecl<C> {
   readonly unlocked: readonly (KindName<C> | "belt")[];
   readonly budget?: { readonly [K in KindName<C>]?: number };
   readonly faults?: readonly Fault<C>[];
+  /**
+   * Traffic spikes on every source. Spike k (from 0) starts at tick
+   * `every * (k + 1)` and lasts `length` ticks, and sources emit
+   * `factor + k * growth` times as often during it. `length < every`.
+   */
+  readonly traffic?: { readonly every: number; readonly length: number; readonly factor: number; readonly growth: number };
+  /**
+   * Offers an endless run: the same level with no `maxTicks`, scored by ticks
+   * survived. The solution must still win at `maxTicks`. Its sources omit `count`.
+   */
+  readonly endless?: boolean;
   readonly goals: readonly [Goal<C>, ...Goal<C>[]];
   readonly constraints?: readonly Constraint<C>[];
   readonly hints?: readonly Hint<C>[];

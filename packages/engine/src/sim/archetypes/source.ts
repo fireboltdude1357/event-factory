@@ -1,5 +1,5 @@
 import { Tick } from "../../ids.js";
-import type { FieldValue, Payload, SourceKind } from "../../pack/model.js";
+import { emitInterval, type FieldValue, type Payload, type SourceKind } from "../../pack/model.js";
 import type { Parcel } from "../event-log.js";
 import { pickWeighted } from "../rng.js";
 import type { Behaviour, Intent } from "./index.js";
@@ -57,7 +57,7 @@ export const source: Behaviour<SourceKind, SourceState> = {
         // Minting before dropping means the lost event has an id the player can trace.
         intents.push({ kind: "drop", parcel, reason: "sourceBlocked" });
       }
-      return { sent: n, nextAt: Tick(ctx.tick + spec.every), waiting: false };
+      return { sent: n, nextAt: Tick(ctx.tick + emitInterval(ctx.scenario.traffic, spec.every, ctx.tick)), waiting: false };
     });
 
     return { state: { streams, seq, redeliver }, intents, stalled: streams.some((s) => s.waiting) || (redeliver.length > 0 && !frontUsed) };

@@ -190,6 +190,8 @@ const ScenarioSchema = Schema.Struct({
       }),
     ),
   ),
+  traffic: Schema.optionalKey(Schema.Struct({ every: Schema.Number, length: Schema.Number, factor: Schema.Number, growth: Schema.Number })),
+  endless: Schema.optionalKey(Schema.Boolean),
   goals: Schema.NonEmptyArray(Schema.Struct({ deliver: Schema.Number, type: Schema.optionalKey(Schema.String), at: Schema.optionalKey(Schema.String) })),
   constraints: Schema.optionalKey(
     Schema.Array(
@@ -773,6 +775,25 @@ function resolveScenario(
     };
   });
 
+  const traffic = s.traffic ?? null;
+  if (traffic !== null) {
+    const tp = `${path}.traffic`;
+    integer(report, `${tp}.every`, traffic.every, 2);
+    integer(report, `${tp}.length`, traffic.length, 1);
+    if (traffic.length >= traffic.every) report(`${tp}.length`, `must be less than every (${traffic.every}), got ${traffic.length}: each spike ends before the next one starts`);
+    if (!(traffic.factor >= 1 && Number.isFinite(traffic.factor))) report(`${tp}.factor`, `must be a number >= 1, got ${traffic.factor}: sources emit this many times as often in the first spike`);
+    if (!(traffic.growth >= 0 && Number.isFinite(traffic.growth))) report(`${tp}.growth`, `must be a number >= 0, got ${traffic.growth}: each later spike adds this to the factor`);
+  }
+  // A finite source would settle the factory and end an endless run early.
+  if (s.endless === true) {
+    const placeable = [...preplaced.flatMap((p) => (p.build.kind === "building" ? [p.build.id] : [])), ...unlocked];
+    for (const id of new Set(placeable)) {
+      const kind = id === "belt" ? undefined : kinds.get(id);
+      if (kind?.archetype === "source" && kind.emits.some((e) => e.count !== "endless"))
+        report(`${path}.endless`, `"${kind.id}" has a stream with a count; an endless level's sources omit count so they never run out`);
+    }
+  }
+
   const [firstGoal, ...restGoals] = s.goals.map((g, i): Goal => {
     integer(report, `${path}.goals[${i}].deliver`, g.deliver, 1);
     return { deliver: g.deliver, type: eventOrAny(`${path}.goals[${i}].type`, g.type), at: externalSinkAt(`${path}.goals[${i}].at`, g.at) };
@@ -819,6 +840,8 @@ function resolveScenario(
     unlocked,
     budget,
     faults,
+    traffic,
+    endless: s.endless ?? false,
     goals: firstGoal === undefined ? [{ deliver: 1, type: "any", at: "anyExternal" }] : [firstGoal, ...restGoals],
     constraints,
     hints,
