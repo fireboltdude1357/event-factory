@@ -14,7 +14,7 @@ Terms are defined in `docs/glossary.md`. Use those words in code, docs and level
 
 - A pack is data. When a company concept does not fit an archetype, model it as configuration of one (see the mapping table in `docs/pack-authoring.md`). Add an archetype only when that is impossible, and record why in `docs/decisions/`.
 - Teaching comes from the rules. A level proves its lesson with a counterexample: the wrong layout must lose in `pack:check`.
-- Randomness is keyed by event identity, never by position or tick order, so every correct layout sees the same luck as the reference solution.
+- Rolls hash event identity, never position, entity id or tick, so every correct layout gets the same rolls as the reference solution. A fault's outage window (`during`) adds a schedule by tick on top, so which events it fails depends on the layout (`docs/decisions/0003-outage-windows.md`).
 - `effect` here is version 4. Its API differs from Effect 3. Check `node_modules/effect/AGENTS.md` and `src/Schema.ts` before you use an API from memory.
 - The simulation hot path is plain pure TypeScript. Effect is for boundaries, which here are pack loading and the CLI.
 
