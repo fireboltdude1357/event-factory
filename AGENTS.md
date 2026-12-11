@@ -4,7 +4,7 @@ A factory-building web game whose items are events. A **pack** (one TypeScript f
 
 ## Which job you are doing
 
-- **Writing or porting a pack** (a company's real event system, new levels): read `docs/pack-authoring.md` first. Edit only `packs/`. The work is done when `pnpm pack:check packs/<name>` exits 0 and every scenario's solution wins while its counterexamples lose.
+- **Writing or porting a pack** (a company's real event system, a pack from scratch, new levels): follow the `author-pack` skill (`.agents/skills/author-pack/SKILL.md`), which starts from `docs/pack-authoring.md`. Edit only `packs/`. The work is done when `pnpm pack:check packs/<name>` exits 0 and every counterexample loses to the rule its `why` names.
 - **Changing the engine** (a new archetype, a new fault, a new metric): read `docs/architecture.md` first. The work is done when `pnpm typecheck`, `pnpm test` and `pnpm pack:check packs/order-processing` all pass.
 - **Changing the web app**: it reads the engine only through `@event-factory/engine`, and the packs only through `virtual:pack`. Keep the app free of domain names, so any pack renders.
 

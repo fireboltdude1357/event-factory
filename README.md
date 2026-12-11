@@ -22,7 +22,7 @@ To open one pack with no shelf, including a pack outside this repo, set `EVENT_F
 
 ## Port it to your system
 
-Write `packs/<your-company>/pack.ts` and run `pnpm pack:check` on it until it exits 0. [`docs/pack-authoring.md`](docs/pack-authoring.md) maps common infrastructure onto the four building archetypes: Kafka topics, service-bus queues, consumers, batch jobs, webhooks, database writes, DLQs and schema versions. A coding agent can do the port by following [`AGENTS.md`](AGENTS.md).
+Write `packs/<your-company>/pack.ts` and run `pnpm pack:check` on it until it exits 0. [`docs/pack-authoring.md`](docs/pack-authoring.md) maps common infrastructure onto the four building archetypes: Kafka topics, service-bus queues, consumers, batch jobs, webhooks, database writes, DLQs and schema versions. A coding agent can do the port with the [`author-pack`](.agents/skills/author-pack/SKILL.md) skill, which covers reading the target codebase, designing levels whose wrong answers lose, and proving them in the game.
 
 ## How it works
 
